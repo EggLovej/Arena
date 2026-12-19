@@ -1,22 +1,15 @@
 // The games the website shows. Adding a game means adding its folder here
 // with a board and its scoreboard numbers; every page around them is shared.
 // The game list shows them in this order, and the first is the home page's.
-// A game left out has no pages. Epoch (./epoch/) is left out for now, while
-// its owner decides whether to keep it; adding it back brings its pages back.
+// A game left out has no pages.
 
 import type { GameData, MapEntry } from "@/lib/types.ts";
 
 import type { GameView } from "./types.ts";
-import { blast } from "./blast/index.ts";
 import { graphite } from "./graphite/index.ts";
-import { ricochet } from "./ricochet/index.ts";
-import { splice } from "./splice/index.ts";
 
 export const GAME_VIEWS: Record<string, GameView> = {
   graphite,
-  ricochet,
-  blast,
-  splice,
 };
 
 export function gameView(id: string): GameView {

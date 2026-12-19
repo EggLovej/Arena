@@ -4,12 +4,9 @@ A website of games that classic (non-generative) AI bots play: scripted
 strategies, search, and neural networks trained by self-play. Watch the bots
 play each other, see who leads the ratings, and play against them yourself.
 
-The games are **Graphite**, real-time strategy on a graph, **Ricochet**, a
-tank duel where every shot may bounce once, **Epoch**, two bases on one lane
-racing each other through the ages, **Blast**, bombs on a grid for two to four
-players, and **Splice**, turn-based territory on hexagons where a piece wins
-over every neighbour where it lands. Epoch is hidden from the site for now (see
-`web/src/games/index.ts`); its tournament still runs.
+The game is **Graphite**, real-time strategy on a graph. The platform and the
+site are built for more games: the earlier ones (Ricochet, Epoch, Blast and
+Splice) are kept, as they were, on the `legacy` branch.
 
 ## What's where
 
@@ -52,16 +49,10 @@ plays the published replays back too; one recorded before a change to the
 game's rules, maps or adapter may no longer match, which is only noted, since
 the next tournament replaces it. A full Graphite tournament is about 700
 matches; most take under a second, but the search bots take up to a few
-minutes a match, so it runs for an hour or two on four cores. Ricochet's 240
-matches take a few minutes, Epoch's 60 under a minute, Blast's 320 about
-three minutes and Splice's 120 about a minute.
+minutes a match, so it runs for an hour or two on four cores.
 
-Graphite and Ricochet still run on their own, with their Pygame clients and
-training code: see [games/graphite/README.md](games/graphite/README.md) and
-[games/ricochet/README.md](games/ricochet/README.md). Epoch, Blast and Splice
-are played on the site only: see [games/epoch/README.md](games/epoch/README.md),
-[games/blast/README.md](games/blast/README.md) and
-[games/splice/README.md](games/splice/README.md).
+Graphite still runs on its own too, with its Pygame client and training code:
+see [games/graphite/README.md](games/graphite/README.md).
 
 ## Ratings
 
@@ -69,8 +60,7 @@ Every match is a ranking of its players. The ratings are the Plackett-Luce
 model fitted to all of a tournament's results at once: with two players this
 is the Elo model, and it extends to any number of players per match. They are
 shown on the Elo scale, where 100 points more wins about 64% of games, with
-one bot pinned (Graphite pins Strategic at 1000, Ricochet pins Direct, Epoch
-pins Balanced, Blast pins Digger and Splice pins Greedy). Each match size gets its
+one bot pinned (Graphite pins Strategic at 1000). Each match size gets its
 own table, since being good in a duel and in a three-way fight are different
 skills. The ± is a 95% interval for a bot's rating relative to the others.
 See `platform/arena/ratings.py`.
@@ -99,10 +89,8 @@ playing worse.
 The same page can seat a bot in every place, to watch any bots play each
 other live. The match fills the screen, a phone's too: a game can turn a wide
 board a quarter round to fill an upright phone (`PlayView.turn`; Graphite
-does), and full screen (the F key) hides the rest of the page. A game may bring
-music that loops while a match plays (`PlayView.music`; Epoch does), with a
-button to mute it. A bot that sits out a
-group of maps in the tournaments (`BotInfo.sits_out`, such as Graphite's large
+does), and full screen (the F key) hides the rest of the page. A bot that sits
+out a group of maps in the tournaments (`BotInfo.sits_out`, such as Graphite's large
 maps) isn't offered for them there either, and each map keeps its own time
 limit (`MapInfo.max_ticks`).
 Before each build, `web/scripts/bundle-python.mjs` copies the files the game's
@@ -145,19 +133,15 @@ workflow rates it.
 Each game's pages have a theme picker, which redraws every board of that game
 and is remembered on the device. Graphite's themes are the JSON files in
 `games/graphite/themes/` (colours, and optionally a `texture` image or a
-`grid`): add one beside `slate.json`. Ricochet's are the game's own, in
-`ricochet.themes` (see `games/ricochet/docs/themes.md`). Epoch has one so
-far, in `themes()` in `games/epoch/arena_game.py`. Blast's and Splice's are
-JSON files in `games/blast/themes/` and `games/splice/themes/`, as Graphite's
-are. Then run
-`python -m arena publish <game>` to list it in the game's `game.json`.
+`grid`): add one beside `slate.json`. Then run `python -m arena publish
+graphite` to list it in the game's `game.json`.
 
 ## Adding a game
 
 1. Put the game in `games/<id>/`, with its rules separate from any user interface.
 2. Write `games/<id>/arena_game.py` defining `GAME`, and beside it `RULES.md` and
    `files.json`, following `platform/arena/contract.py`. `platform/tests/fixtures/games/race/`
-   is a complete small example, and `games/ricochet/` a real one. `platform/tests/test_games.py`
+   is a complete small example, and `games/graphite/` a real one. `platform/tests/test_games.py`
    then checks the game the way it checks every other.
 3. Add a board for it to the website: `web/src/games/<id>/` with a component that
    draws one snapshot, registered in `web/src/games/index.ts` (see
@@ -167,8 +151,7 @@ are. Then run
    (colours, heading font, backdrop) as `web/src/games/graphite/look.ts` does.
    The game list follows the order in `web/src/games/index.ts`. To let people
    play it, give the view a `play` entry with the controls that lie over the
-   board (Graphite's clicks are in `web/src/games/graphite/GraphiteControls.tsx`,
-   Ricochet's keyboard and mouse in `web/src/games/ricochet/RicochetControls.tsx`).
+   board (Graphite's are in `web/src/games/graphite/GraphiteControls.tsx`).
    They send commands that a `person(seat)` on `GAME` turns into actions.
    The board draws each of the game's themes (`themes()` on `GAME`, the default
    first), and people pick one on the game's pages.

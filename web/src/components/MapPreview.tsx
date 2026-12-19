@@ -7,6 +7,6 @@ import { ThemedBoard } from "./ThemedBoard.tsx";
 
 export function MapPreview({ game, map }: { game: GameData; map: MapEntry }) {
   return (
-    <ThemedBoard gameId={game.id} themes={game.themes} board={map.board} snapshot={map.start} tick={0} tickSeconds={game.tick_seconds} seats={game.seats} compact />
+    <ThemedBoard gameId={game.id} themes={game.themes} board={map.board} snapshot={map.start} tick={0} tickSeconds={game.tick_seconds} compact />
   );
 }

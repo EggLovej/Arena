@@ -1,14 +1,13 @@
 "use client";
 
 // Play a game against the bots, or watch bots play each other, in the browser. Shared by
-// every game: the setup (map, seat, bots), the scoreboard, the clock, full screen, music and
-// the result. The game brings its board and the controls that lie over it (GameView.play);
+// every game: the setup (map, seat, bots), the scoreboard, the clock, full screen and the
+// result. The game brings its board and the controls that lie over it (GameView.play);
 // Python runs the match in a worker (usePlayMatch).
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type RefObject } from "react";
 
 import { gameView } from "@/games/index.ts";
-import type { PlayView } from "@/games/types.ts";
 import { describeOutcome, formatClock, listNames } from "@/lib/format.ts";
 import { PERSON, drawnTick, largerTurned, lineupFor, playsOn, result } from "@/lib/play.ts";
 import type { GameData } from "@/lib/types.ts";
@@ -24,7 +23,6 @@ import { usePlayMatch, type Setup } from "./usePlayMatch.ts";
 const SPEEDS = [0.5, 1, 2, 4];
 // A bot that thinks this long a move on the tournament's machines may slow a browser game down.
 const SLOW_MS = 20;
-const MUTED = "arena-music-muted"; // in local storage: "1" if the person muted the music
 
 type Props = {
   game: GameData;
@@ -47,7 +45,6 @@ export function PlayGame({ game, ratings, thinking }: Props) {
   const [speed, setSpeed] = useState(1);
   const [setup, setSetup] = useState<Setup | null>(null);
   const live = usePlayMatch(game.id, game.tick_seconds);
-  const music = useMusic(play.music, live.phase === "countdown" || live.phase === "playing");
 
   const map = game.maps.find((entry) => entry.id === choice.map) ?? game.maps[0];
   const sized = ratings[String(map.seats.length)] ?? {};
@@ -65,7 +62,6 @@ export function PlayGame({ game, ratings, thinking }: Props) {
   const start = (event?: FormEvent) => {
     event?.preventDefault();
     const next = { map: map.id, lineup, seed: Math.floor(Math.random() * 2 ** 31) };
-    music.begin(); // here, in the click that starts the match: browsers let a page start sound only from one
     setSetup(next);
     live.start(next);
     live.speed(speed);
@@ -180,7 +176,6 @@ export function PlayGame({ game, ratings, thinking }: Props) {
         live.speed(value);
       }}
       live={live}
-      music={music}
       again={() => start()}
     />
   );
@@ -193,7 +188,6 @@ function Match({
   speed,
   onSpeed,
   live,
-  music,
   again,
 }: {
   game: GameData;
@@ -202,7 +196,6 @@ function Match({
   speed: number;
   onSpeed: (speed: number) => void;
   live: ReturnType<typeof usePlayMatch>;
-  music: ReturnType<typeof useMusic>;
   again: () => void;
 }) {
   const view = gameView(game.id);
@@ -244,7 +237,6 @@ function Match({
     if (phase === "countdown" && count <= 0) resume();
   }, [phase, count, resume]);
 
-  const pauseKey = play.pauseKey ?? " ";
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // Fields and shortcuts keep their keys, and a focused button or link keeps its own use of the space bar.
@@ -254,15 +246,14 @@ function Match({
         toggleFull();
         return;
       }
-      if (event.key.toLowerCase() !== pauseKey.toLowerCase()) return;
-      if (pauseKey === " " && event.target instanceof Element && event.target.closest("button, a, [role=button]")) return;
+      if (event.key !== " " || (event.target instanceof Element && event.target.closest("button, a, [role=button]"))) return;
       event.preventDefault();
       if (phase === "playing") pause();
       else if (phase === "paused") resume();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [phase, pause, resume, pauseKey, toggleFull]);
+  }, [phase, pause, resume, toggleFull]);
 
   // A person's match pauses while the page is hidden (another tab, a minimised window); bots being watched carry on.
   useEffect(() => {
@@ -296,7 +287,7 @@ function Match({
           play.help.map((line) => (
             <li key={line}>{line}</li>
           ))}
-        <li>{keyName(pauseKey)} pauses and carries on. F switches full screen on and off.</li>
+        <li>Space pauses and carries on. F switches full screen on and off.</li>
       </ul>
     </>
   );
@@ -336,12 +327,11 @@ function Match({
 
       <div className="play-space" ref={setSpace}>
         <div className="replay-board play-board" style={size ? { width: box[2] * scale, height: box[3] * scale } : undefined}>
-          <Board board={board} snapshot={match.snapshot} tick={position} tickSeconds={game.tick_seconds} theme={theme} seats={game.seats} />
+          <Board board={board} snapshot={match.snapshot} tick={position} tickSeconds={game.tick_seconds} theme={theme} />
           {person && (
             <Controls
               board={board}
               snapshot={match.snapshot}
-              tick={match.tick}
               theme={theme}
               seat={person}
               person={match.people[person]}
@@ -369,7 +359,7 @@ function Match({
           )}
           {phase === "paused" && (
             <button type="button" className="play-overlay play-paused" onClick={live.resume}>
-              Paused. Click or press {keyName(pauseKey)} to carry on.
+              Paused. Click or press Space to carry on.
             </button>
           )}
           {outcome && (
@@ -403,11 +393,6 @@ function Match({
         )}
         <SpeedSelect speeds={SPEEDS} value={speed} onChange={onSpeed} />
         <span className="play-tools" ref={setTools} />
-        {music.muted !== null && (
-          <button type="button" onClick={music.toggle} aria-pressed={music.muted}>
-            {music.muted ? "Unmute music" : "Mute music"}
-          </button>
-        )}
         <button type="button" onClick={toggleFull} aria-pressed={full !== false} title="Full screen (F)">
           {full ? "Exit full screen" : "Full screen"}
         </button>
@@ -423,11 +408,6 @@ function Match({
       ))}
     </>,
   );
-}
-
-/** A key as the help names it: "Space", "Esc", "P". */
-function keyName(key: string): string {
-  return ({ " ": "Space", Escape: "Esc" } as Record<string, string>)[key] ?? key.toUpperCase();
 }
 
 /**
@@ -465,59 +445,6 @@ function useFullScreen(area: RefObject<HTMLElement | null>) {
     }
   }, [area, full]);
   return [full, toggle] as const;
-}
-
-/**
- * The game's music (PlayView.music), looping while `on` unless the person mutes it, which is
- * remembered on the device. `muted` is null for a game without music. The sound starts in
- * `begin`, called from a click: browsers keep a page quiet until then.
- */
-function useMusic(music: PlayView["music"], on: boolean) {
-  const [context, setContext] = useState<AudioContext | null>(null);
-  const [muted, setMuted] = useState(false);
-  useEffect(() => {
-    try {
-      setMuted(localStorage.getItem(MUTED) === "1");
-    } catch {
-      // No storage here: the music plays.
-    }
-  }, []);
-  useEffect(() => {
-    if (!context) return;
-    (on && !muted ? context.resume() : context.suspend()).catch(() => {});
-  }, [context, on, muted]);
-  useEffect(() => () => void context?.close(), [context]);
-
-  const begin = () => {
-    if (!music || context) return;
-    const made = new AudioContext();
-    const volume = made.createGain();
-    volume.gain.value = 0.5;
-    volume.connect(made.destination);
-    setContext(made);
-    // Played from Web Audio, as an <audio> element can leave a gap where the loop starts again.
-    fetch(music.file)
-      .then((response) => response.arrayBuffer())
-      .then((data) => made.decodeAudioData(data))
-      .then((buffer) => {
-        const source = made.createBufferSource();
-        source.buffer = buffer;
-        source.loop = true;
-        source.loopEnd = music.seconds;
-        source.connect(volume);
-        source.start();
-      })
-      .catch(() => {}); // a browser that can't fetch or play the file stays quiet
-  };
-  const toggle = () => {
-    setMuted(!muted);
-    try {
-      localStorage.setItem(MUTED, muted ? "0" : "1");
-    } catch {
-      // Not saved; it holds for this visit.
-    }
-  };
-  return { muted: music ? muted : null, begin, toggle };
 }
 
 /** The last setup played on this device, so "play again later" starts where it left off. */

@@ -33,7 +33,7 @@ export function GameShell({ gameId, children }: { gameId: string; children: Reac
             <p className="game-tagline">{game.tagline}</p>
           </div>
           {map && (
-            <ThemePicker gameId={gameId} themes={game.themes} map={{ board: map.board, start: map.start }} tickSeconds={game.tick_seconds} seats={game.seats} />
+            <ThemePicker gameId={gameId} themes={game.themes} map={{ board: map.board, start: map.start }} tickSeconds={game.tick_seconds} />
           )}
         </div>
         <GameTabs gameId={gameId} />
