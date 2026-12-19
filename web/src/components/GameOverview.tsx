@@ -17,7 +17,7 @@ import { LiveMatch } from "./LiveMatch.tsx";
 import { MapPreview } from "./MapPreview.tsx";
 import { MatchCard } from "./MatchCard.tsx";
 
-const LIVE_SPEED = 2; // unless the game's view sets its own
+const LIVE_SPEED = 2;
 
 function load(gameId: string) {
   const game = getGame(gameId);
@@ -118,9 +118,7 @@ export function GameOverview({ gameId }: { gameId: string }) {
 
 function Stage({ game, live, names }: { game: GameData; live: MatchRow | undefined; names: Record<string, string> }) {
   const map = live && game.maps.find((entry) => entry.id === live.map);
-  const view = gameView(game.id);
   const still = cardMap(game);
-  const speed = view.liveSpeed ?? LIVE_SPEED;
   return (
     <>
       {live && map ? (
@@ -134,7 +132,7 @@ function Stage({ game, live, names }: { game: GameData; live: MatchRow | undefin
           botNames={names}
           themes={game.themes}
           tickSeconds={game.tick_seconds}
-          speed={speed}
+          speed={LIVE_SPEED}
         />
       ) : (
         <div className="stage">{still && <MapPreview game={game} map={still} />}</div>
@@ -145,7 +143,7 @@ function Stage({ game, live, names }: { game: GameData; live: MatchRow | undefin
             <span>Featured match</span>
             <span>{map.name}</span>
             <span>{Object.values(live.lineup).map((bot) => names[bot] ?? bot).join(" vs ")}</span>
-            <span>{speed === 1 ? "Real time" : `${speed}× speed`}</span>
+            <span>{LIVE_SPEED}× speed</span>
           </>
         ) : (
           <span>No matches played yet</span>

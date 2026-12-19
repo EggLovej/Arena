@@ -111,10 +111,8 @@ export function LiveMatch({ gameId, gameName, replayUrl, map, lineup, seats, bot
           themes={themes}
           board={board}
           snapshot={snapshot}
-          next={replay ? snapshots[tick + 1] : undefined}
           tick={replay ? position : 0}
           tickSeconds={tickSeconds}
-          seats={seats}
         />
         {finished && replay && (
           <div className="replay-result">

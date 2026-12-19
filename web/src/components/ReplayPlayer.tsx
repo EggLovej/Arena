@@ -108,7 +108,7 @@ export function ReplayPlayer({ gameId, replayUrl, seats, botNames, themes }: Pro
       />
 
       <div className="replay-board">
-        <Board board={replay.board} snapshot={snapshot} next={snapshots[tick + 1]} tick={position} tickSeconds={tickSeconds} theme={theme} seats={seats} />
+        <Board board={replay.board} snapshot={snapshot} tick={position} tickSeconds={tickSeconds} theme={theme} />
         {finished && (
           <div className="replay-result">
             <p>{describeOutcome(replay.outcome, lineup, botNames, seatInfo, tickSeconds)}</p>

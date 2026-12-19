@@ -5,7 +5,7 @@
 
 import { gameView } from "@/games/index.ts";
 import { chooseTheme } from "@/lib/themes.ts";
-import type { MapEntry, Seat, Theme } from "@/lib/types.ts";
+import type { MapEntry, Theme } from "@/lib/types.ts";
 
 import { useTheme } from "./ThemedBoard.tsx";
 
@@ -14,10 +14,9 @@ type Props = {
   themes: Theme[];
   map: Pick<MapEntry, "board" | "start">; // the map each theme is shown on
   tickSeconds: number;
-  seats: Seat[];
 };
 
-export function ThemePicker({ gameId, themes, map, tickSeconds, seats }: Props) {
+export function ThemePicker({ gameId, themes, map, tickSeconds }: Props) {
   const { Board } = gameView(gameId);
   const [current, known] = useTheme(gameId, themes);
   if (themes.length < 2) return null;
@@ -33,7 +32,7 @@ export function ThemePicker({ gameId, themes, map, tickSeconds, seats }: Props) 
             onChange={() => chooseTheme(gameId, themes, theme.id)}
           />
           <span className="theme-option-art">
-            <Board board={map.board} snapshot={map.start} tick={0} tickSeconds={tickSeconds} theme={theme} seats={seats} compact />
+            <Board board={map.board} snapshot={map.start} tick={0} tickSeconds={tickSeconds} theme={theme} compact />
           </span>
           {theme.name}
         </label>

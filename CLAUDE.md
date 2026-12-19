@@ -37,10 +37,9 @@ CI runs these on every pull request; run the ones for what you changed first.
 ruff check --select F .                        # unused imports and variables, undefined names
 python -m pytest -q platform/tests             # from the repository root
 cd games/graphite && python -m pytest -q tests ml/tests
-cd games/ricochet && PYTHONPATH=src python -m pytest -q
 cd web && npm test && npm run build            # the build typechecks, unused locals included
 ```
 
 For a cleanup, `vulture platform games` lists code nothing calls. Most of what
-it lists is called by a framework (Gym, stable-baselines3, pickle, signal
-handlers) or by the website's worker, so read each one before deleting it.
+it lists is called by a framework (pickle, unittest, signal handlers) or by
+the website's worker, so read each one before deleting it.
