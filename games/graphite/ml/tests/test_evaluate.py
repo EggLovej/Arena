@@ -1,7 +1,7 @@
 import unittest
 
 from game import Game
-from game_types import BLUE, NEUTRAL, RED, BaseDefinition, EdgeDefinition, MapDefinition, SendAction
+from game_types import BLUE, GREEN, NEUTRAL, RED, BaseDefinition, EdgeDefinition, MapDefinition, SendAction
 from loading import load_map
 
 from ml.evaluation.evaluate import (
@@ -11,7 +11,7 @@ from ml.evaluation.evaluate import (
     MatchResult,
     evaluate,
     evaluation_maps,
-    outcome_for,
+    placements,
     play_match,
 )
 
@@ -34,41 +34,42 @@ def wait(state):
 
 
 def results_with(outcomes, opponent="aggressive_ai", map_set="generated"):
+    results = {"win": 1.0, "draw": 0.0, "loss": -1.0}
     return [
-        MatchResult(MatchPlan(map_set, str(index), RED, opponent, 0), outcome, 60.0)
+        MatchResult(MatchPlan(map_set, str(index), RED, opponent, 0), results[outcome], 60.0, outcome == "draw")
         for index, outcome in enumerate(outcomes)
     ]
 
 
-class OutcomeTests(unittest.TestCase):
-    def test_win_loss_and_draw(self):
+class PlacementTests(unittest.TestCase):
+    def test_a_1v1_is_won_lost_or_drawn(self):
         def attack(state):
             return SendAction("left", "right", 20) if state.tick == 0 else None
 
         won = play_match(duel_map(), attack, wait)
-        self.assertEqual(outcome_for(won, RED), "win")
-        self.assertEqual(outcome_for(won, BLUE), "loss")
+        self.assertEqual(placements(won, {BLUE: won.tick}), {RED: 1.0, BLUE: -1.0})
         self.assertLess(won.time_seconds, 1.0)
 
         timed_out = play_match(duel_map(), wait, wait, max_seconds=2.0)
-        self.assertEqual(outcome_for(timed_out, RED), "draw")
-        self.assertEqual(outcome_for(timed_out, BLUE), "draw")
+        self.assertEqual(placements(timed_out, {}), {RED: 0.0, BLUE: 0.0})
         self.assertAlmostEqual(timed_out.time_seconds, 2.0)
 
-        # Out of the game is a loss even while the others play on.
+    def test_more_players_are_ranked_by_knockout_then_production(self):
         game = Game(load_map("triangle"))
         for base in game.bases.values():
             if base.owner == RED:
                 base.owner = NEUTRAL
-        self.assertIsNone(game.winner())
-        self.assertEqual(outcome_for(game, RED), "loss")
-        self.assertEqual(outcome_for(game, BLUE), "draw")
+        # Out first is last; the two still in share the two places above while level.
+        self.assertEqual(placements(game, {RED: 5}), {RED: -1.0, BLUE: 0.5, GREEN: 0.5})
+        # At the time limit the one with more production places first, so waiting does not pay.
+        next(base for base in game.bases.values() if base.owner == GREEN).production_rate += 1
+        self.assertEqual(placements(game, {RED: 5}), {RED: -1.0, BLUE: 0.0, GREEN: 1.0})
 
 
 class SummaryTests(unittest.TestCase):
     def test_score_counts_draws_as_half(self):
         summary = Evaluation("x", results_with(["win", "win", "draw", "loss"])).summary()
-        self.assertEqual((summary.games, summary.wins, summary.draws, summary.losses), (4, 2, 1, 1))
+        self.assertEqual((summary.games, summary.wins), (4, 2))
         self.assertAlmostEqual(summary.score, 0.625)
         self.assertAlmostEqual(summary.decided, 0.75)
 

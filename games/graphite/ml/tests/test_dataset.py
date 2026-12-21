@@ -12,7 +12,7 @@ from ml.training.dataset import DecisionSet
 
 def teacher_trajectories(seeds=range(5)):
     matchups = [
-        Matchup(generate_map(seed).definition, Seat("strategic_ai", record=True), Seat("aggressive_ai"))
+        Matchup(generate_map(seed).definition, (Seat("strategic_ai", record=True), Seat("aggressive_ai")))
         for seed in seeds
     ]
     return [record.trajectories[0] for record in play_games(matchups, max_seconds=40)]

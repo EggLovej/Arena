@@ -55,8 +55,11 @@ def parse_args():
         for setting in fields(settings_class):
             option = "--" + setting.name.replace("_", "-")
             if isinstance(setting.default, tuple):
-                shown = "default: " + " ".join(setting.default)
-                settings.add_argument(option, nargs="+", default=list(setting.default), metavar="NAME", help=shown)
+                # A list of names, or of numbers (``players``).
+                kind = type(setting.default[0])
+                shown = "default: " + " ".join(map(str, setting.default))
+                metavar = "N" if kind is int else "NAME"
+                settings.add_argument(option, nargs="+", type=kind, default=list(setting.default), metavar=metavar, help=shown)
             elif isinstance(setting.default, bool):
                 shown = f"yes or no; default: {'yes' if setting.default else 'no'}"
                 settings.add_argument(option, type=yes_or_no, default=setting.default, metavar="YES/NO", help=shown)

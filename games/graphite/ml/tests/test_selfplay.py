@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 import ml.training.runlog
-from game_types import RED
+from game_types import PLAYERS, RED
 from ml.encoding.action_encoder import LIMITS
 from ml.encoding.state_encoder import BASE_FEATURES, GLOBAL_FEATURES, PAIR_FEATURES, UNITS_REFERENCE
 from ml.evaluation.evaluate import TRAINING
@@ -38,7 +38,7 @@ from ml.training.selfplay import (
 )
 
 
-def fake_trajectory(ticks, values, outcome, units_share=0.5, production_share=0.5):
+def fake_trajectory(ticks, values, result, units_share=0.5, production_share=0.5, end_tick=10):
     """Just the parts of a trajectory that judging reads."""
 
     count = len(ticks)
@@ -49,7 +49,8 @@ def fake_trajectory(ticks, values, outcome, units_share=0.5, production_share=0.
     return Trajectory(
         seat=RED,
         player=SELF,
-        outcome=outcome,
+        result=result,
+        end_tick=end_tick,
         base_ids=("a", "b"),
         pair_features=np.zeros((2, 2, 3), dtype=np.float32),
         base_features=np.zeros((count, 2, 14), dtype=np.float32),
@@ -71,51 +72,59 @@ def fake_trajectory(ticks, values, outcome, units_share=0.5, production_share=0.
 class JudgingTests(unittest.TestCase):
     settings = SelfPlaySettings(discount=0.9, lookahead=0.5)
 
-    def test_value_target_is_the_result_discounted_by_distance_to_the_end(self):
-        trajectory = fake_trajectory([0, 3, 8], [0, 0, 0], "win")
-        _, target = judge_moves(trajectory, final_tick=10, settings=self.settings)
+    def test_value_target_is_the_result_discounted_by_distance_to_the_seats_end(self):
+        trajectory = fake_trajectory([0, 3, 8], [0, 0, 0], 1.0)
+        _, target = judge_moves(trajectory, 2, self.settings)
         np.testing.assert_allclose(target, [0.9**10, 0.9**7, 0.9**2], rtol=1e-6)
 
-        _, lost = judge_moves(replace(trajectory, outcome="loss"), 10, self.settings)
+        _, lost = judge_moves(replace(trajectory, result=-1.0), 2, self.settings)
         np.testing.assert_allclose(lost, -target, rtol=1e-6)
-        _, drawn = judge_moves(replace(trajectory, outcome="draw"), 10, self.settings)
+        _, drawn = judge_moves(replace(trajectory, result=0.0), 2, self.settings)
         np.testing.assert_array_equal(drawn, [0, 0, 0])
+        # Knocked out at tick 8 while the others played on: the result counts from there.
+        _, out = judge_moves(replace(trajectory, result=-1.0, end_tick=8), 3, self.settings)
+        np.testing.assert_allclose(out, [-(0.9**8), -(0.9**5), -1.0], rtol=1e-6)
 
     def test_full_lookahead_compares_the_result_with_what_was_expected(self):
         settings = replace(self.settings, lookahead=1.0)
-        trajectory = fake_trajectory([0, 3, 8], [0.2, -0.1, 0.4], "win")
-        advantage, target = judge_moves(trajectory, 10, settings)
+        trajectory = fake_trajectory([0, 3, 8], [0.2, -0.1, 0.4], 1.0)
+        advantage, target = judge_moves(trajectory, 2, settings)
         np.testing.assert_allclose(advantage, target - trajectory.value, rtol=1e-5)
 
     def test_no_lookahead_compares_only_with_the_next_decision(self):
         settings = replace(self.settings, lookahead=0.0)
-        trajectory = fake_trajectory([0, 3, 8], [0.2, -0.1, 0.4], "win")
-        advantage, target = judge_moves(trajectory, 10, settings)
+        trajectory = fake_trajectory([0, 3, 8], [0.2, -0.1, 0.4], 1.0)
+        advantage, target = judge_moves(trajectory, 2, settings)
         expected = [0.9**3 * -0.1 - 0.2, 0.9**5 * 0.4 - -0.1, target[-1] - 0.4]
         np.testing.assert_allclose(advantage, expected, rtol=1e-5)
 
     def test_a_correct_value_output_leaves_nothing_to_credit(self):
         ticks = [0, 4, 9]
         perfect = [0.9 ** (10 - tick) for tick in ticks]
-        advantage, _ = judge_moves(fake_trajectory(ticks, perfect, "win"), 10, self.settings)
+        advantage, _ = judge_moves(fake_trajectory(ticks, perfect, 1.0), 2, self.settings)
         np.testing.assert_allclose(advantage, [0, 0, 0], atol=1e-6)
 
     def test_a_single_decision_is_judged_by_the_result_alone(self):
-        advantage, target = judge_moves(fake_trajectory([5], [0.3], "loss"), 10, self.settings)
+        advantage, target = judge_moves(fake_trajectory([5], [0.3], -1.0), 2, self.settings)
         np.testing.assert_allclose(advantage, target - 0.3, rtol=1e-6)
 
     def test_the_rule_of_thumb_rewards_gaining_material(self):
         settings = replace(self.settings, lookahead=0.0)
         # Value output knows nothing (all zeros); material share climbs, then the game is drawn.
-        climbing = fake_trajectory([0, 5, 9], [0, 0, 0], "draw")
+        climbing = fake_trajectory([0, 5, 9], [0, 0, 0], 0.0)
         climbing.global_features[:, GLOBAL_FEATURES.index("my_production_share")] = [0.5, 0.7, 0.9]
 
-        without, _ = judge_moves(climbing, 10, settings, hint=0.0)
-        with_hint, _ = judge_moves(climbing, 10, settings, hint=1.0)
+        without, _ = judge_moves(climbing, 2, settings, hint=0.0)
+        with_hint, _ = judge_moves(climbing, 2, settings, hint=1.0)
         np.testing.assert_allclose(without, [0, 0, 0], atol=1e-7)
         # The first two moves were followed by a better material position.
         self.assertGreater(with_hint[0], 0)
         self.assertGreater(with_hint[1], 0)
+        # With three players, holding a third of everything is even and the last move counts as
+        # expected; above a third the hint expects a better result than the draw.
+        even = fake_trajectory([0, 5, 9], [0, 0, 0], 0.0, units_share=1 / 3, production_share=1 / 3)
+        self.assertAlmostEqual(judge_moves(even, 3, settings, hint=1.0)[0][-1], 0.0, places=6)
+        self.assertLess(judge_moves(climbing, 3, settings, hint=1.0)[0][-1], 0)
 
     def test_the_entropy_bonus_halves_towards_its_floor_and_never_below(self):
         settings = SelfPlaySettings(entropy_weight=0.001, entropy_half_life=100, entropy_floor=0.0002)
@@ -150,68 +159,86 @@ def line_trajectory(units, incoming):
     features[..., BASE_FEATURES.index("incoming_mine")] = np.log1p(np.array(incoming, dtype=np.float32)) * scale
     pairs = np.zeros((3, 3, len(PAIR_FEATURES)), dtype=np.float32)
     pairs[..., PAIR_FEATURES.index("shortest_path_time")] = [[0, 2, 3], [2, 0, 1], [3, 1, 0]]
-    trajectory = fake_trajectory(list(range(count)), [0.0] * count, "draw")
+    trajectory = fake_trajectory(list(range(count)), [0.0] * count, 0.0)
     return replace(trajectory, base_ids=("a", "b", "c"), base_features=features, pair_features=pairs)
 
 
 class ValueErrorTests(unittest.TestCase):
-    def records(self, values, outcome):
-        trajectory = fake_trajectory([0, 5, 10], values, outcome)
-        matchup = Matchup(generate_map(0).definition, Seat(SELF, True), Seat(SELF, True))
-        return [GameRecord(matchup, RED, 10, [], [trajectory])]
+    def records(self, values, result):
+        trajectory = fake_trajectory([0, 5, 10], values, result)
+        matchup = Matchup(generate_map(0).definition, (Seat(SELF, True), Seat(SELF, True)))
+        return [GameRecord(matchup, RED, 10, False, {}, [], [trajectory])]
 
-    def errors(self, values, outcome):
+    def errors(self, values, result):
         settings = SelfPlaySettings(discount=1.0)
         with mock.patch("ml.training.selfplay.DecisionSet"):
-            _, errors = judged_decisions(self.records(values, outcome), settings, 0.0, np.random.default_rng(0))
+            _, errors = judged_decisions(self.records(values, result), settings, 0.0, np.random.default_rng(0))
         return errors
 
     def test_the_value_error_is_measured_against_always_saying_zero(self):
         # Saying 0 costs nothing in a draw and everything in a decided game.
-        self.assertEqual(self.errors([0, 0, 0], "draw")["value error/always saying 0"], 0.0)
-        self.assertEqual(self.errors([0, 0, 0], "win")["value error/always saying 0"], 1.0)
-        self.assertEqual(self.errors([0, 0, 0], "win")["value error/of the network"], 1.0)
+        self.assertEqual(self.errors([0, 0, 0], 0.0)["value error/always saying 0"], 0.0)
+        self.assertEqual(self.errors([0, 0, 0], 1.0)["value error/always saying 0"], 1.0)
+        self.assertEqual(self.errors([0, 0, 0], 1.0)["value error/of the network"], 1.0)
         # A network that sees the result coming beats that; a confidently wrong one does worse.
-        errors = self.errors([0.8, 0.9, 1.0], "win")
+        errors = self.errors([0.8, 0.9, 1.0], 1.0)
         self.assertLess(errors["value error/of the network"], 0.05)
         self.assertEqual(errors["value error/always saying 0"], 1.0)
-        errors = self.errors([-0.9, -0.9, -0.9], "win")
+        errors = self.errors([-0.9, -0.9, -0.9], 1.0)
         self.assertGreater(errors["value error/of the network"], errors["value error/always saying 0"])
 
 
 class MatchupTests(unittest.TestCase):
-    def test_self_play_records_both_seats(self):
+    def test_self_play_records_every_seat(self):
         matchups = make_matchups(SelfPlaySettings(games_per_round=6), np.random.default_rng(0))
         self.assertEqual(len(matchups), 6)
         for matchup in matchups:
-            self.assertEqual((matchup.red, matchup.blue), (Seat(SELF, True), Seat(SELF, True)))
+            self.assertEqual(matchup.seats, (Seat(SELF, True), Seat(SELF, True)))
 
-    def test_scripted_opponents_are_met_from_both_seats_and_not_recorded(self):
+    def test_opponents_are_met_from_every_seat_and_not_recorded(self):
         settings = SelfPlaySettings(games_per_round=8, opponents=(SELF, "strategic_ai"))
-        matchups = make_matchups(settings, np.random.default_rng(0))
-        against = [m for m in matchups if Seat("strategic_ai") in (m.red, m.blue)]
+        against = [m for m in make_matchups(settings, np.random.default_rng(0)) if Seat("strategic_ai") in m.seats]
         self.assertEqual(len(against), 4)
-        self.assertEqual(sum(m.red == Seat(SELF, True) for m in against), 2)
-        self.assertEqual(sum(m.blue == Seat(SELF, True) for m in against), 2)
+        self.assertEqual(sorted(m.seats.index(Seat(SELF, True)) for m in against), [0, 0, 1, 1])
+
+    def test_player_counts_are_mixed_at_the_seats_of_a_1v1_round(self):
+        settings = SelfPlaySettings(games_per_round=24, players=(2, 3, 4), opponents=("strategic_ai",))
+        matchups = make_matchups(settings, np.random.default_rng(0))
+        # As many seats as 24 1v1 games, or a few more where the last game runs over.
+        self.assertIn(sum(len(m.seats) for m in matchups), range(48, 52))
+        for count in (2, 3, 4):
+            games = [m for m in matchups if len(m.seats) == count]
+            for matchup in games:
+                self.assertEqual({base.owner for base in matchup.map.bases} - {0}, set(PLAYERS[:count]))
+            # One network seat, moving round all of them; the opponent takes the rest.
+            self.assertEqual(sorted({m.seats.index(Seat(SELF, True)) for m in games}), list(range(count)))
+            self.assertEqual({sum(seat.player == SELF for seat in m.seats) for m in games}, {1})
+        self.assertTrue(all(m.map.time_limit for m in matchups if len(m.seats) > 2))
 
     def test_a_send_gap_limits_the_network_seats_only(self):
-        settings = SelfPlaySettings(games_per_round=4, opponents=(SELF, "strategic_ai"), min_send_gap=10)
+        settings = SelfPlaySettings(games_per_round=6, opponents=(SELF, "strategic_ai", START), min_send_gap=10)
         for matchup in make_matchups(settings, np.random.default_rng(0)):
-            for seat in (matchup.red, matchup.blue):
-                self.assertEqual(seat.min_send_gap, 10 if seat.player == SELF else 0)
+            for seat in matchup.seats:
+                self.assertEqual(seat.min_send_gap, 10 if seat.player in (SELF, START) else 0)
 
-    def test_the_evaluation_limits_the_networks_of_the_run_only(self):
+    def test_the_evaluation_plays_every_seat_and_limits_the_networks_of_the_run_only(self):
         class Pool:
             def play(self, matchups, models, seed):
                 self.matchups = matchups
-                return [GameRecord(matchup, None, 10, []) for matchup in matchups]
+                return [
+                    GameRecord(m, None, 10, True, dict.fromkeys(PLAYERS[: len(m.seats)], 0.0), []) for m in matchups
+                ]
 
         pool = Pool()
-        play_evaluation(pool, None, None, SelfPlaySettings(evaluation_maps=1, min_send_gap=10))
-        self.assertIn(START, {matchup.blue.player for matchup in pool.matchups})
+        settings = SelfPlaySettings(evaluation_maps=1, min_send_gap=10, players=(2, 3))
+        results = play_evaluation(pool, None, None, settings)
+        self.assertIn(START, {seat.player for matchup in pool.matchups for seat in matchup.seats})
         for matchup in pool.matchups:
-            for seat in (matchup.red, matchup.blue):
+            for seat in matchup.seats:
                 self.assertEqual(seat.min_send_gap, 10 if seat.player in (TRAINING, START) else 0)
+        # Each opponent, from every seat: two 1v1 games and three 3-player games each.
+        self.assertEqual(results.summary(players=2).games, 4 * 2)
+        self.assertEqual(results.summary(players=3).games, 4 * 3)
 
     def test_training_maps_differ_from_round_to_round(self):
         rng = np.random.default_rng(0)
@@ -224,7 +251,7 @@ class UpdateTests(unittest.TestCase):
     def test_moves_judged_good_become_more_likely(self):
         model = init_model("random", seed=0).model
         settings = SelfPlaySettings(passes=3, batch_size=256, max_policy_change=1.0, entropy_weight=0.0, max_seconds=25)
-        matchups = [Matchup(generate_map(seed).definition, Seat(SELF, True), Seat(SELF, True)) for seed in range(4)]
+        matchups = [Matchup(generate_map(seed).definition, (Seat(SELF, True), Seat(SELF, True))) for seed in range(4)]
         records = play_games(matchups, {SELF: model}, seed=0, max_seconds=settings.max_seconds)
 
         # Pretend that waiting was always the good move and sending the bad one.
@@ -257,7 +284,7 @@ class UpdateTests(unittest.TestCase):
     def test_free_amounts_judged_good_become_more_likely(self):
         model = init_model("random", seed=0, amounts="free", feature_set="v2").model
         settings = SelfPlaySettings(passes=3, batch_size=256, max_policy_change=1.0, entropy_weight=0.0, max_seconds=25)
-        matchups = [Matchup(generate_map(seed).definition, Seat(SELF, True), Seat(SELF, True)) for seed in range(4)]
+        matchups = [Matchup(generate_map(seed).definition, (Seat(SELF, True), Seat(SELF, True))) for seed in range(4)]
         records = play_games(matchups, {SELF: model}, seed=0, max_seconds=settings.max_seconds)
         rng = np.random.default_rng(0)
         decisions, _ = judged_decisions(records, settings, hint=0.0, rng=rng, free_amounts=True)
@@ -292,7 +319,7 @@ class UpdateTests(unittest.TestCase):
         model = init_model("random", seed=0).model
         with torch.no_grad():
             model.route_out.weight *= 50
-        matchups = [Matchup(generate_map(seed).definition, Seat(SELF, True), Seat(SELF, True)) for seed in range(4)]
+        matchups = [Matchup(generate_map(seed).definition, (Seat(SELF, True), Seat(SELF, True))) for seed in range(4)]
         records = play_games(matchups, {SELF: model}, seed=0, max_seconds=25)
         settings = SelfPlaySettings(passes=20, batch_size=128, max_seconds=25, max_policy_change=0.02)
         rng = np.random.default_rng(0)
@@ -318,7 +345,7 @@ class UpdateTests(unittest.TestCase):
     def test_value_only_rounds_leave_the_moves_almost_alone(self):
         model = init_model("random", seed=0).model
         settings = SelfPlaySettings(passes=2, batch_size=256, max_seconds=20)
-        matchups = [Matchup(generate_map(seed).definition, Seat(SELF, True), Seat(SELF, True)) for seed in range(3)]
+        matchups = [Matchup(generate_map(seed).definition, (Seat(SELF, True), Seat(SELF, True))) for seed in range(3)]
         records = play_games(matchups, {SELF: model}, seed=0, max_seconds=settings.max_seconds)
         rng = np.random.default_rng(0)
         decisions, _ = judged_decisions(records, settings, hint=0.5, rng=rng)
@@ -343,7 +370,7 @@ class BrokenNumbersTests(unittest.TestCase):
     def setUp(self):
         self.model = init_model("random", seed=0).model
         self.settings = SelfPlaySettings(passes=1, batch_size=128, max_policy_change=1.0)
-        records = play_games([Matchup(generate_map(1).definition, Seat(SELF, True), Seat(SELF, True))], {SELF: self.model}, seed=0, max_seconds=20)
+        records = play_games([Matchup(generate_map(1).definition, (Seat(SELF, True), Seat(SELF, True)))], {SELF: self.model}, seed=0, max_seconds=20)
         self.rng = np.random.default_rng(0)
         self.decisions, _ = judged_decisions(records, self.settings, hint=0.0, rng=self.rng)
 
@@ -390,7 +417,7 @@ class BehaviourTests(unittest.TestCase):
 
     def test_where_sends_and_units_go_is_measured(self):
         model = init_model("random", seed=0).model
-        records = play_games([Matchup(generate_map(seed).definition, Seat(SELF, True), Seat(SELF, True)) for seed in range(2)], {SELF: model}, seed=0, max_seconds=30)
+        records = play_games([Matchup(generate_map(seed).definition, (Seat(SELF, True), Seat(SELF, True))) for seed in range(2)], {SELF: model}, seed=0, max_seconds=30)
         metrics = behaviour(records)
         self.assertTrue(0 <= metrics["behaviour/sends to own bases"] <= 1)
         self.assertTrue(0 <= metrics["behaviour/units away from the front"] <= 1)
