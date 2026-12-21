@@ -17,9 +17,11 @@ Three rules shape the encoding:
    there as a plain number (divided by a reference, so it stays near 0 to a
    few), for networks that read the "v2" set (see ``FEATURE_SETS``).
 
-1v1 only for now: any owner other than the acting player or neutral is "the
-enemy". The exception is the production shares at the end of the global
-features, which already have a place for a second enemy (0 in a 1v1).
+Most columns are from a 1v1 view: any owner other than the acting player or
+neutral is "the enemy". The columns added on 2026-12-21 tell enemies apart
+for games of more players: an enemy base carries numbers about its own owner
+(the "owner link"), and the shares are also measured against the strongest
+single enemy. In a 1v1 these repeat what the older columns already say.
 
 Features are only ever added at the end of a list, never changed or removed
 in place. A model reads the first N of each list, as many as it was trained
@@ -83,6 +85,15 @@ BASE_FEATURES = (
     "future_units_linear",  # units once every fleet in flight has landed, / 100
     "has_non_mine_neighbour",  # 1 if a route leads to a base that is not mine
     "distance_to_enemy",  # shortest travel time to the nearest enemy base, / 15 (0 for an enemy base)
+    # Added 2026-12-21 for games of more than two players ("v3").
+    "incoming_largest_enemy_linear",  # units on their way here from the one enemy sending most, / 100
+    # The owner link, 0 on my bases and neutral ones: how this enemy base's owner compares with me.
+    "owner_production_share",  # its owner's production out of its owner's plus mine (0.5: level)
+    "owner_units_share",  # its owner's units, fleets included, out of its owner's plus mine
+    "owner_incoming_to_me_linear",  # its owner's units on their way to my bases, / 100
+    # The same number on every base of one owner: 1 mine, 2 and up an enemy each, 0 neutral. Not
+    # an amount: a network only compares it between bases (``same_owner``, ml/models/graph_transformer.py).
+    "owner_label",
 )
 PAIR_FEATURES = (
     "connected",  # 1 if a route joins the two bases
@@ -119,6 +130,12 @@ GLOBAL_FEATURES = (
     "my_production_of_all",
     "strongest_enemy_production_of_all",
     "second_enemy_production_of_all",
+    # Added 2026-12-21 ("v3"): the two shares above measured against the strongest single enemy
+    # instead of all enemies together, so an even start reads 0.5 whatever the player count.
+    "my_units_share_vs_strongest",
+    "my_production_share_vs_strongest",
+    "enemy_share_of_living",  # enemies still in, out of every player still in (a 1v1: 0.5)
+    "my_production_rank",  # 0 when I produce most, 1 when least, among the players still in
 )
 
 
@@ -163,6 +180,31 @@ FEATURE_SETS = {
         "route_features": ("capture_cost_linear", "forward"),
         "global_features": GLOBAL_FEATURES[:4],
     },
+}
+# The sets for games of more than two players, added 2026-12-21. Each adds columns after v2's,
+# so a v2 network can be widened to read them (``ml checkpoint widen``). "v3_shares" adds only
+# the shares against the strongest enemy; "v3" also the owner link and the ranked globals.
+FEATURE_SETS["v3_shares"] = {
+    **FEATURE_SETS["v2"],
+    "global_features": (*FEATURE_SETS["v2"]["global_features"], "my_units_share_vs_strongest", "my_production_share_vs_strongest"),
+}
+FEATURE_SETS["v3"] = {
+    **FEATURE_SETS["v2"],
+    "base_features": (
+        *FEATURE_SETS["v2"]["base_features"],
+        "incoming_largest_enemy_linear",
+        "owner_production_share",
+        "owner_units_share",
+        "owner_incoming_to_me_linear",
+    ),
+    "global_features": (
+        *FEATURE_SETS["v3_shares"]["global_features"],
+        "my_production_of_all",
+        "strongest_enemy_production_of_all",
+        "second_enemy_production_of_all",
+        "enemy_share_of_living",
+        "my_production_rank",
+    ),
 }
 
 
@@ -285,6 +327,7 @@ def encode_state(
     my_units = enemy_units = my_production = enemy_production = 0.0
     neutral_production = all_units = 0.0
     production_by_enemy: dict[int, float] = {}
+    units_by_enemy: dict[int, float] = {}
     for base in state.bases:
         all_units += base.units
         if base.owner == me:
@@ -296,12 +339,15 @@ def encode_state(
             enemy_units += base.units
             enemy_production += base.production_rate
             production_by_enemy[base.owner] = production_by_enemy.get(base.owner, 0.0) + base.production_rate
+            units_by_enemy[base.owner] = units_by_enemy.get(base.owner, 0.0) + base.units
     for fleet in state.fleets:
         all_units += fleet.units
         if fleet.owner == me:
             my_units += fleet.units
         else:
             enemy_units += fleet.units
+            units_by_enemy[fleet.owner] = units_by_enemy.get(fleet.owner, 0.0) + fleet.units
+            production_by_enemy.setdefault(fleet.owner, 0.0)
 
     owners = [NEUTRAL] * len(layout.base_ids)
     for base in state.bases:
@@ -356,6 +402,7 @@ def encode_state(
         (
             np.array(rows, dtype=np.float32),
             _plain_columns(state, layout, timelines, owners, counts, to_enemy[me]),
+            _owner_columns(state, layout, timelines, owners, units_by_enemy, production_by_enemy, my_units, my_production),
         ),
         axis=1,
     )
@@ -363,6 +410,7 @@ def encode_state(
     all_production = my_production + enemy_production + neutral_production
     of_all = 1 / all_production if all_production > 0 else 0.0
     strongest, second = (sorted(production_by_enemy.values(), reverse=True) + [0.0, 0.0])[:2]
+    enemies = len(production_by_enemy)
     global_features = np.array(
         (
             _share(my_units, enemy_units),
@@ -372,6 +420,11 @@ def encode_state(
             my_production * of_all,
             strongest * of_all,
             second * of_all,
+            _share(my_units, max(units_by_enemy.values(), default=0.0)),
+            _share(my_production, strongest),
+            enemies / (enemies + 1),
+            # The margin keeps level players level whatever order their bases are summed in.
+            sum(production > my_production + 1e-6 for production in production_by_enemy.values()) / enemies if enemies else 0.0,
         ),
         dtype=np.float32,
     )
@@ -479,6 +532,42 @@ def _plain_columns(
     return columns
 
 
+def _owner_columns(
+    state: GameView,
+    layout: MapLayout,
+    timelines: dict[str, BaseTimeline],
+    owners: list[int],
+    units_by_enemy: dict[int, float],
+    production_by_enemy: dict[int, float],
+    my_units: float,
+    my_production: float,
+) -> np.ndarray:
+    """The base columns added on 2026-12-21, from ``incoming_largest_enemy_linear`` on."""
+
+    me = state.player_id
+    columns = np.zeros((len(owners), _OWNER_COLUMNS), dtype=np.float32)
+    for base_id, timeline in timelines.items():
+        columns[layout.index[base_id], 0] = max(
+            (units for owner, units in timeline.incoming_units.items() if owner != me), default=0.0
+        ) / LINEAR_UNITS_REFERENCE
+    # Every enemy's units on their way to my bases.
+    towards_me: dict[int, float] = {}
+    for fleet in state.fleets:
+        if fleet.owner != me and owners[layout.index[fleet.target_id]] == me:
+            towards_me[fleet.owner] = towards_me.get(fleet.owner, 0.0) + fleet.units
+    # Labels in seat order, so they stay put while players come and go.
+    labels = {me: 1, **{enemy: 2 + rank for rank, enemy in enumerate(sorted(production_by_enemy))}}
+    for row, owner in enumerate(owners):
+        if owner == NEUTRAL:
+            continue
+        columns[row, 4] = labels[owner]
+        if owner != me:
+            columns[row, 1] = _share(production_by_enemy[owner], my_production)
+            columns[row, 2] = _share(units_by_enemy[owner], my_units)
+            columns[row, 3] = towards_me.get(owner, 0.0) / LINEAR_UNITS_REFERENCE
+    return columns
+
+
 def _distance_to_enemies(owners: list[int], layout: MapLayout, player: int) -> list[float]:
     """Per row: shortest travel time to the nearest base of an enemy of ``player``, / 15.
 
@@ -518,7 +607,8 @@ def stack_states(states: list[EncodedState]) -> StateBatch:
 # A count is squashed as log(1 + count) and divided by the same for its reference.
 _UNITS_SCALE = 1 / log1p(UNITS_REFERENCE)
 # For the plain columns: their number, the divisors of the first four, and the horizons as an array.
-_PLAIN_COLUMNS = len(BASE_FEATURES) - BASE_FEATURES.index("units_linear")
+_OWNER_COLUMNS = len(BASE_FEATURES) - BASE_FEATURES.index("incoming_largest_enemy_linear")
+_PLAIN_COLUMNS = BASE_FEATURES.index("incoming_largest_enemy_linear") - BASE_FEATURES.index("units_linear")
 _PLAIN_SCALES = 1 / np.array((LINEAR_UNITS_REFERENCE, PRODUCTION_REFERENCE, LINEAR_UNITS_REFERENCE, LINEAR_UNITS_REFERENCE))
 _HORIZONS = np.array(HORIZON_TICKS, dtype=np.float64)
 _PRODUCTION_SCALE = 1 / log1p(PRODUCTION_REFERENCE)

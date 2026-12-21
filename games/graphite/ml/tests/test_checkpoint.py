@@ -17,13 +17,14 @@ from ml.models.checkpoint import (
     load_checkpoint,
     model_settings,
     save_checkpoint,
+    widen,
 )
 
 
-def sample_input():
+def sample_input(players=2):
     states, legal = [], []
     for seed in range(4):
-        state = Game(generate_map(seed).definition).view_for(RED)
+        state = Game(generate_map(seed, players=players).definition).view_for(RED)
         states.append(encode_state(state))
         legal.append(legal_actions(state))
     return make_input(states, legal)
@@ -168,6 +169,24 @@ class CheckpointTests(unittest.TestCase):
         for wrong in (["no_such_setting=3"], ["width"], ["width=wide"]):
             with self.assertRaises(SystemExit):
                 model_settings("graph_transformer", wrong)
+
+    def test_a_widened_network_plays_as_before_and_its_new_inputs_can_learn(self):
+        apex = load_checkpoint(Path(__file__).resolve().parents[2] / "checkpoints" / "beast_ai.pt")
+        for settings in ({"feature_set": "v3_shares"}, {"feature_set": "v3", "same_owner": True}):
+            wide = widen(apex, **settings)
+            self.assertEqual(wide.history[-1]["step"], "widened")
+            for players in (2, 4):
+                inputs = sample_input(players)
+                with torch.no_grad():
+                    before, after = apex.model(inputs), wide.model(inputs)
+                torch.testing.assert_close(after.route_logits, before.route_logits, rtol=0, atol=1e-5)
+                torch.testing.assert_close(after.value, before.value, rtol=0, atol=1e-5)
+            # The new inputs start at zero weight but get a gradient, so training can move them.
+            wide.model(sample_input(4)).value.sum().backward()
+            new_columns = wide.model.embed_globals.weight.grad[:, apex.model.config.global_features :]
+            self.assertTrue(new_columns.abs().sum() > 0)
+        with self.assertRaises(ValueError):
+            widen(apex, feature_set="v1")
 
 
 if __name__ == "__main__":

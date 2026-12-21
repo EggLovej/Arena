@@ -7,7 +7,7 @@ import numpy as np
 
 from game import Game
 from game_types import BLUE, NEUTRAL, RED, EdgeView
-from loading import load_map
+from loading import load_ai, load_map
 
 from ml.encoding.action_encoder import JUST_ENOUGH, legal_actions
 from ml.encoding.state_encoder import (
@@ -129,6 +129,10 @@ class StateEncoderTests(unittest.TestCase):
         # v1 is what our networks up to 2026-10-08 read: the first 14, 3, 0 and 4 columns.
         self.assertEqual([len(FEATURE_SETS["v1"][table]) for table in tables], [14, 3, 0, 4])
         self.assertEqual([len(FEATURE_SETS["v2"][table]) for table in tables], [34, 3, 2, 4])
+        # The n-player sets only add columns after v2's, so a v2 network can be widened to them.
+        for name in ("v3_shares", "v3"):
+            for table, columns in FEATURE_SETS["v2"].items():
+                self.assertEqual(FEATURE_SETS[name][table][: len(columns)], columns, (name, table))
 
     def test_plain_counts_match_the_logarithmic_ones(self):
         state = scripted_game(generate_map(3).definition, 300).view_for(RED)
@@ -354,6 +358,43 @@ class StateEncoderTests(unittest.TestCase):
             # The older two-player share is the same split without the neutral bases.
             players = shares["my_production_of_all"] + shares["strongest_enemy_production_of_all"]
             self.assertAlmostEqual(shares["my_production_share"], shares["my_production_of_all"] / players, places=5)
+
+    def test_with_more_players_each_enemy_is_told_apart(self):
+        game = Game(generate_map(2, players=4, asymmetry=0.0).definition)
+        for player in game.players:
+            encoded = encode_state(game.view_for(player))
+            start = dict(zip(GLOBAL_FEATURES, encoded.global_features))
+            # Against all enemies together an even start looks lost; against the strongest one, level.
+            self.assertAlmostEqual(start["my_production_share"], 0.25, places=6)
+            self.assertAlmostEqual(start["my_production_share_vs_strongest"], 0.5, places=6)
+            self.assertAlmostEqual(start["my_units_share_vs_strongest"], 0.5, places=6)
+            self.assertAlmostEqual(start["enemy_share_of_living"], 0.75, places=6)
+            self.assertEqual(start["my_production_rank"], 0.0)
+            enemy = encoded.base_features[:, column("is_enemy")] == 1
+            np.testing.assert_allclose(encoded.base_features[enemy, column("owner_production_share")], 0.5)
+            np.testing.assert_allclose(encoded.base_features[~enemy, column("owner_units_share")], 0.0)
+
+        ais = {player: load_ai("strategic_ai") for player in game.players}
+        while game.tick < 300:
+            game.step({player: ai(game.view_for(player)) for player, ai in ais.items()})
+        state = game.view_for(RED)
+        bases = encode_state(state).base_features
+        owners = [state.get_base(base_id).owner for base_id in encode_state(state).base_ids]
+        # One label per owner: 0 neutral, 1 mine, one of its own for each enemy.
+        labels = dict(zip(owners, bases[:, column("owner_label")]))
+        self.assertEqual(len(set(labels.values())), len(labels))
+        self.assertEqual({owner: label for owner, label in labels.items() if label < 2}, {NEUTRAL: 0, RED: 1} if NEUTRAL in labels else {RED: 1})
+        for row, owner in enumerate(owners):
+            self.assertEqual(bases[row, column("owner_label")], labels[owner])
+        # The one enemy sending most is part of all enemies sending.
+        largest, every = bases[:, column("incoming_largest_enemy_linear")], bases[:, column("incoming_enemy_linear")]
+        self.assertTrue((largest <= every + 1e-6).all())
+        # Each enemy base carries its owner's units on their way to me.
+        mine = {base.id for base in state.bases if base.owner == RED}
+        for row, owner in enumerate(owners):
+            if owner not in (RED, NEUTRAL):
+                towards_me = sum(fleet.units for fleet in state.fleets if fleet.owner == owner and fleet.target_id in mine)
+                self.assertAlmostEqual(bases[row, column("owner_incoming_to_me_linear")], towards_me / 100, places=5)
 
 
 if __name__ == "__main__":

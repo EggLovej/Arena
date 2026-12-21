@@ -52,10 +52,18 @@ n counting as n/2 of `--games-per-round`. A seat's result is its placement, from
 winner to -1 for the first player out (`evaluation/evaluate.py: placements`); players still in
 at the time limit are ranked by production, so waiting does not pay. The trainer's evaluation
 then also reports, per player count, the score, the game length and how often the time limit
-was reached (a sign of passive play). From an existing network, for example Apex:
+was reached (a sign of passive play).
+
+The v2 inputs see every enemy as one. Two feature sets add columns for more players (see
+`encoding/state_encoder.py`): `v3_shares` measures the two global shares against the strongest
+single enemy as well, and `v3` adds the owner link (each enemy base carries how its owner compares
+with me), the largest single enemy's incoming units and ranked globals; with `same_owner=yes` the
+network also sees which bases one player owns. `ml checkpoint widen` gives an existing network
+these inputs at zero weight, so it plays exactly as before until training moves them:
 
 ```bash
-.venv/bin/python -m ml train selfplay --run ffa --init checkpoints/beast_ai.pt --players 2 3 4 \
+.venv/bin/python -m ml checkpoint widen checkpoints/beast_ai.pt ml/runs/apex_v3.pt --set feature_set=v3 same_owner=yes
+.venv/bin/python -m ml train selfplay --run ffa --init ml/runs/apex_v3.pt --players 2 3 4 \
     --opponents self strategic_ai "starting model" "earlier model" \
     --value-only-rounds 15 --material-hint 0 --entropy-weight 0.001
 ```
