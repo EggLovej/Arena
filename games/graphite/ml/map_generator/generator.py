@@ -1,12 +1,19 @@
-"""Random 1v1 map generator.
+"""Random map generator for any number of players.
+
+A map is made of identical wedges, one per seat: two wedges are the left and
+right halves of a mirrored map; three or more are slices of a round map,
+rotated about its centre. Each wedge is one player's share of the map, so maps
+grow with the number of wedges. A map may seat fewer players than it has
+wedges; the empty wedges start neutral, so the number of players cannot be
+read off the map's size.
 
 Every map is built in the same steps, each a small function below:
 
-1. place bases on the left half, mirror them to the right, add centre bases
+1. place one wedge's bases, copy them into every other wedge, add centre bases
 2. connect them with routes that do not cross
-3. choose starting bases
+3. choose starting bases and seat the players
 4. draw units and production for every base
-5. optionally break the mirror symmetry by a controlled amount
+5. optionally break the symmetry by a controlled amount
 
 Every tunable number lives in ``MapGenParams``. The same seed and parameters
 always produce the same map.
@@ -19,9 +26,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from game_types import (
-    BLUE,
     NEUTRAL,
-    RED,
+    PLAYERS,
     BaseDefinition,
     EdgeDefinition,
     MapDefinition,
@@ -101,6 +107,11 @@ class MapGenParams:
     # Each player must be able to afford a first capture within this long.
     max_opening_wait_seconds: float = 30.0
 
+    # ---- Several players ---------------------------------------------------------
+    # A match on a map with more than two players lasts at most this many seconds per
+    # player; two-player maps keep the game's usual three minutes.
+    seconds_per_player: float = 90.0
+
     # ---- Asymmetry --------------------------------------------------------------
     # This share of maps are perfect mirrors. The rest draw an asymmetry level
     # between 0 and the maximum.
@@ -161,7 +172,7 @@ _BASE_NAMES = (
     "vale", "willow", "wren", "yarrow", "zinc",
 )  # fmt: skip
 
-Point = tuple[int, int]
+Point = tuple[float, float]  # whole pixels, except copies of a round map's first wedge
 Route = tuple[int, int]
 
 
@@ -170,34 +181,70 @@ class _Draft:
     """A map under construction. Bases are plain indexes until the very end."""
 
     positions: list[Point]
-    mirror: list[int]  # index of each base's mirror image; centre bases map to themselves
+    # Each base's image in every wedge, itself first; a centre base is its own image.
+    images: list[tuple[int, ...]]
     routes: set[Route]
     owners: list[int]
     units: list[int]
     production: list[float]
     pixels_per_second: float
+    field: "_Field"
+
+
+@dataclass(frozen=True)
+class _Field:
+    """Where bases may stand: the frame of a mirrored map, or the disc of a round one."""
+
+    width: int
+    height: int
+    centre: Point | None = None  # a round map's centre; None for a mirrored map
+    radius: float = 0.0
+
+    def holds(self, params: "MapGenParams", point: Point) -> bool:
+        x, y = point
+        if self.centre is None:
+            return (
+                params.field_margin_x <= x <= self.width - params.field_margin_x
+                and params.field_top <= y <= params.field_bottom
+            )
+        return math.dist(point, self.centre) <= self.radius
 
 
 def generate_map(
     seed: int,
     params: MapGenParams = DEFAULT_PARAMS,
     asymmetry: float | None = None,
+    players: int = 2,
+    wedges: int | None = None,
 ) -> GeneratedMap:
-    """Build one map. Leave ``asymmetry`` unset to draw it from the usual mix."""
+    """Build one map for ``players`` players, in ``wedges`` wedges (by default one per player).
+
+    Leave ``asymmetry`` unset to draw it from the usual mix. Two-player maps are
+    the same as they always were for each seed.
+    """
+
+    wedges = players if wedges is None else wedges
+    if not 2 <= players <= min(wedges, len(PLAYERS)):
+        raise ValueError(f"A map seats 2 to {len(PLAYERS)} players, in at least as many wedges")
 
     # Separate random streams, so one seed gives the same underlying map at
     # every asymmetry level.
     layout_rng = random.Random(f"{seed}:layout")
     asymmetry_rng = random.Random(f"{seed}:asymmetry")
 
+    name = "generated_" if wedges == 2 else f"generated_{players}of{wedges}_"
     if asymmetry is None:
-        name = f"generated_{seed}"
+        name += f"{seed}"
         asymmetry = _draw_asymmetry(random.Random(f"{seed}:mix"), params)
     else:
-        name = f"generated_{seed}_a{round(asymmetry * 100):03d}"
+        name += f"{seed}_a{round(asymmetry * 100):03d}"
+
+    # The wedges the players sit in, in seat order around the map.
+    taken = sorted(random.Random(f"{seed}:seats").sample(range(wedges), players))
+    seats = dict(zip(taken, PLAYERS))
 
     for _ in range(_MAX_ATTEMPTS):
-        draft = _mirrored_draft(layout_rng, params)
+        draft = _symmetric_draft(layout_rng, params, wedges, seats)
         if draft is None:
             continue
         if asymmetry > 0:
@@ -205,7 +252,8 @@ def generate_map(
             if not _opening_is_playable(draft, params):
                 continue
 
-        definition = _to_definition(layout_rng, params, draft, name)
+        time_limit = None if players == 2 else params.seconds_per_player * players
+        definition = _to_definition(layout_rng, params, draft, name, time_limit)
         validate_map(definition)
         return GeneratedMap(seed=seed, asymmetry=asymmetry, definition=definition)
 
@@ -232,11 +280,13 @@ def map_to_json(map_definition: MapDefinition) -> str:
         "    " + json.dumps({"a": edge.a, "b": edge.b, "travel_time": edge.travel_time})
         for edge in map_definition.edges
     )
+    time_limit = "" if map_definition.time_limit is None else f'  "time_limit": {map_definition.time_limit},\n'
     return (
         "{\n"
         f'  "name": {json.dumps(map_definition.name)},\n'
         f'  "width": {map_definition.width},\n'
         f'  "height": {map_definition.height},\n'
+        f"{time_limit}"
         f'  "bases": [\n{bases}\n  ],\n'
         f'  "edges": [\n{edges}\n  ]\n'
         "}\n"
@@ -257,15 +307,20 @@ def _draw_asymmetry(rng: random.Random, params: MapGenParams) -> float:
     return rng.uniform(0.0, params.max_asymmetry)
 
 
-def _mirrored_draft(rng: random.Random, params: MapGenParams) -> _Draft | None:
-    """Steps 1–4: a perfectly mirrored map, or None if this attempt got stuck."""
+def _symmetric_draft(
+    rng: random.Random,
+    params: MapGenParams,
+    wedges: int,
+    seats: dict[int, int],
+) -> _Draft | None:
+    """Steps 1–4: a perfectly symmetric map, or None if this attempt got stuck."""
 
-    placed = _place_bases(rng, params)
+    placed = _place_mirrored(rng, params) if wedges == 2 else _place_rotated(rng, params, wedges)
     if placed is None:
         return None
-    positions, mirror, side_count = placed
+    positions, images, own, field = placed
 
-    routes = _build_routes(rng, params, positions, mirror)
+    routes = _build_routes(rng, params, positions, images)
     if routes is None:
         return None
 
@@ -273,21 +328,25 @@ def _mirrored_draft(rng: random.Random, params: MapGenParams) -> _Draft | None:
     longest = max(math.dist(positions[a], positions[b]) for a, b in routes)
     pixels_per_second = max(pixels_per_second, longest / params.max_travel_time)
 
-    owners = _choose_starting_bases(rng, params, positions, mirror, side_count)
-    draft = _Draft(positions, mirror, routes, owners, [], [], pixels_per_second)
+    owners = _choose_starting_bases(rng, params, own, images, seats)
+    draft = _Draft(positions, images, routes, owners, [], [], pixels_per_second, field)
 
     for _ in range(_VALUE_TRIES):
-        draft.units, draft.production = _draw_values(rng, params, owners, mirror)
+        draft.units, draft.production = _draw_values(rng, params, owners, images)
         if _opening_is_playable(draft, params):
             return draft
     return None
 
 
-def _place_bases(
+def _place_mirrored(
     rng: random.Random,
     params: MapGenParams,
-) -> tuple[list[Point], list[int], int] | None:
-    """Step 1. Scatter bases on the left, copy them to the right."""
+) -> tuple[list[Point], list[tuple[int, ...]], list[int], _Field] | None:
+    """Step 1 for two wedges. Scatter bases on the left, copy them to the right.
+
+    Returns the positions, each base's images, the left side's bases outermost
+    first, and the field.
+    """
 
     side_count = rng.randint(params.min_bases_per_side, params.max_bases_per_side)
     centre_count = rng.randint(0, params.max_centre_bases)
@@ -321,35 +380,100 @@ def _place_bases(
     right = [(params.width - x, y) for x, y in left]
     positions = placed + right
 
-    mirror = list(range(centre_count))
-    mirror += [index + side_count for index in range(centre_count, centre_count + side_count)]
-    mirror += list(range(centre_count, centre_count + side_count))
-    return positions, mirror, side_count
+    images = [(index,) for index in range(centre_count)]
+    images += [(index, index + side_count) for index in range(centre_count, centre_count + side_count)]
+    images += [(index, index - side_count) for index in range(centre_count + side_count, len(positions))]
+    # The left side's bases furthest from the mirror line come first.
+    own = sorted(range(centre_count, centre_count + side_count), key=lambda i: positions[i])
+    return positions, images, own, _Field(params.width, params.height)
+
+
+def _place_rotated(
+    rng: random.Random,
+    params: MapGenParams,
+    wedges: int,
+) -> tuple[list[Point], list[tuple[int, ...]], list[int], _Field] | None:
+    """Step 1 for three or more wedges: a round map. Scatter bases in one slice and
+    rotate copies of it about the centre; at most one base sits at the centre itself.
+
+    Each slice is as large as one side of a mirrored map, so a player's share of
+    the map does not depend on how many wedges there are. Returns what
+    ``_place_mirrored`` does.
+    """
+
+    side_count = rng.randint(params.min_bases_per_side, params.max_bases_per_side)
+    centre_count = rng.randint(0, min(1, params.max_centre_bases))
+    side_area = (params.width // 2 - params.field_margin_x) * (params.field_bottom - params.field_top)
+    radius = math.sqrt(wedges * side_area / math.pi)
+    spacing = _SPACING_FACTOR * math.sqrt(side_area / side_count)
+    spacing = min(max(spacing, params.min_base_distance), params.preferred_base_distance)
+    margin = params.field_margin_x
+    size = math.ceil(2 * (radius + margin))
+    centre = (size // 2, size // 2)
+    turns = [(math.cos(2 * math.pi * w / wedges), math.sin(2 * math.pi * w / wedges)) for w in range(wedges)]
+
+    # Copies keep their fractions of a pixel until the map is written, so every wedge's
+    # routes take exactly as long as the first wedge's.
+    def rotations(point: Point) -> list[Point]:
+        dx, dy = point[0] - centre[0], point[1] - centre[1]
+        return [(centre[0] + c * dx - s * dy, centre[1] + s * dx + c * dy) for c, s in turns]
+
+    placed: list[Point] = [centre] * centre_count
+    taken: list[Point] = list(placed)  # every copy of every base placed so far
+    inner = spacing if centre_count else spacing / 2
+    for _ in range(side_count):
+        for _ in range(_PLACEMENT_TRIES):
+            angle = rng.uniform(0, 2 * math.pi / wedges)
+            distance = math.sqrt(rng.uniform(inner * inner, radius * radius))
+            copies = rotations((centre[0] + distance * math.cos(angle), centre[1] + distance * math.sin(angle)))
+            if all(math.dist(a, b) >= spacing for a in copies for b in taken + copies if a is not b):
+                placed.append(copies[0])
+                taken += copies
+                break
+        else:
+            return None
+
+    # Order: the centre base, then wedge after wedge.
+    slice_ = placed[centre_count:]
+    positions = placed[:centre_count] + [rotations(point)[w] for w in range(wedges) for point in slice_]
+    images = [(index,) for index in range(centre_count)]
+    for w in range(wedges):
+        for index in range(side_count):
+            images.append(tuple(centre_count + ((w + turn) % wedges) * side_count + index for turn in range(wedges)))
+    # The first slice's bases furthest from the centre come first.
+    own = sorted(range(centre_count, centre_count + side_count), key=lambda i: -math.dist(positions[i], centre))
+    return positions, images, own, _Field(size, size, centre, radius)
 
 
 def _build_routes(
     rng: random.Random,
     params: MapGenParams,
     positions: list[Point],
-    mirror: list[int],
+    images: list[tuple[int, ...]],
 ) -> set[Route] | None:
-    """Step 2. Short routes first, always adding a route together with its mirror image."""
+    """Step 2. Short routes first, always adding a route together with its images in every wedge."""
 
     count = len(positions)
+    wedges = max(len(image) for image in images)
 
-    # A candidate is a route plus its mirror image (one route if it mirrors onto itself).
+    # A candidate is a route plus its images (fewer routes if it maps onto itself).
     candidates = []
     seen = set()
+    # Every candidate has a copy that starts in the centre or the first wedge.
     for a in range(count):
-        for b in range(a + 1, count):
-            route = (a, b)
-            pair = tuple(sorted({route, _route(mirror[a], mirror[b])}))
+        if a != min(images[a]):
+            continue
+        for b in range(count):
+            if b == a:
+                continue
+            route = _route(a, b)
+            pair = tuple(sorted({_route(images[a][w % len(images[a])], images[b][w % len(images[b])]) for w in range(wedges)}))
             if pair in seen:
                 continue
             seen.add(pair)
 
             length = math.dist(positions[a], positions[b])
-            if len(pair) == 2 and _routes_cross(positions, pair[0], pair[1]):
+            if any(_routes_cross(positions, first, second) for first in pair for second in pair):
                 continue
             if not _route_is_clear(positions, route, params.min_route_clearance):
                 continue
@@ -406,13 +530,16 @@ def _build_routes(
 def _choose_starting_bases(
     rng: random.Random,
     params: MapGenParams,
-    positions: list[Point],
-    mirror: list[int],
-    side_count: int,
+    own: list[int],
+    images: list[tuple[int, ...]],
+    seats: dict[int, int],
 ) -> list[int]:
-    """Step 3. Red starts on the left, far from the mirror line; Blue mirrors Red."""
+    """Step 3. Starting bases in the first wedge, far from the others (``own`` lists its
+    bases outermost first), and their images in every wedge; each player takes the ones in
+    its seat's wedge, and the starts of empty wedges stay neutral."""
 
-    centre_count = len(positions) - 2 * side_count
+    side_count = len(own)
+    centre_count = sum(len(image) == 1 for image in images)
     start_count = 1
     while (
         start_count < params.max_starting_bases
@@ -424,13 +551,12 @@ def _choose_starting_bases(
         start_count = min(start_count, side_count - 1)
     start_count = max(1, min(start_count, side_count))
 
-    left = sorted(range(centre_count, centre_count + side_count), key=lambda i: positions[i])
-    outermost = left[: max(start_count, math.ceil(side_count / 3))]
+    outermost = own[: max(start_count, math.ceil(side_count / 3))]
 
-    owners = [NEUTRAL] * len(positions)
+    owners = [NEUTRAL] * len(images)
     for index in rng.sample(outermost, start_count):
-        owners[index] = RED
-        owners[mirror[index]] = BLUE
+        for wedge, player in seats.items():
+            owners[images[index][wedge]] = player
     return owners
 
 
@@ -438,9 +564,12 @@ def _draw_values(
     rng: random.Random,
     params: MapGenParams,
     owners: list[int],
-    mirror: list[int],
+    images: list[tuple[int, ...]],
 ) -> tuple[list[int], list[float]]:
-    """Step 4. Units and production for every base, identical on both sides."""
+    """Step 4. Units and production for every base, identical in every wedge.
+
+    A base's images copy the first of them; an empty wedge's starting bases keep their
+    values, so they are neutral bases that are cheap to take."""
 
     # One scale per map, so some maps are rich or expensive throughout.
     unit_scale = math.exp(rng.gauss(0, params.map_spread))
@@ -449,15 +578,16 @@ def _draw_values(
 
     units = [0] * len(owners)
     production = [0.0] * len(owners)
-    for index, owner in enumerate(owners):
-        if mirror[index] < index:
-            units[index] = units[mirror[index]]
-            production[index] = production[mirror[index]]
+    for index in range(len(owners)):
+        first = min(images[index])
+        if first < index:
+            units[index] = units[first]
+            production[index] = production[first]
             continue
 
         rich = rng.gauss(0, 1)
         costly = tie * rich + math.sqrt(1 - tie * tie) * rng.gauss(0, 1)
-        if owner == NEUTRAL:
+        if all(owners[image] == NEUTRAL for image in images[index]):
             production[index] = _production(
                 params,
                 params.typical_production * production_scale * math.exp(params.base_spread * rich),
@@ -526,13 +656,10 @@ def _break_symmetry(
 
 
 def _position_is_valid(params: MapGenParams, draft: _Draft, moved: int) -> bool:
-    """Check one moved base: inside the frame, not crowding, no crossed routes."""
+    """Check one moved base: inside the field, not crowding, no crossed routes."""
 
     positions = draft.positions
-    x, y = positions[moved]
-    if not params.field_margin_x <= x <= params.width - params.field_margin_x:
-        return False
-    if not params.field_top <= y <= params.field_bottom:
+    if not draft.field.holds(params, positions[moved]):
         return False
     if any(
         math.dist(positions[moved], positions[other]) < params.min_base_distance
@@ -555,7 +682,7 @@ def _position_is_valid(params: MapGenParams, draft: _Draft, moved: int) -> bool:
 def _opening_is_playable(draft: _Draft, params: MapGenParams) -> bool:
     return all(
         _opening_wait(draft, player) <= params.max_opening_wait_seconds
-        for player in (RED, BLUE)
+        for player in set(draft.owners) - {NEUTRAL}
     )
 
 
@@ -580,6 +707,7 @@ def _to_definition(
     params: MapGenParams,
     draft: _Draft,
     name: str,
+    time_limit: float | None,
 ) -> MapDefinition:
     """Give bases names, shuffle the order, and turn route lengths into travel times."""
 
@@ -598,8 +726,8 @@ def _to_definition(
             owner=draft.owners[index],
             units=draft.units[index],
             production_rate=draft.production[index],
-            x=draft.positions[index][0],
-            y=draft.positions[index][1],
+            x=round(draft.positions[index][0]),
+            y=round(draft.positions[index][1]),
         )
         for index in order
     )
@@ -610,14 +738,16 @@ def _to_definition(
     for a, b in routes:
         seconds = math.dist(draft.positions[a], draft.positions[b]) / draft.pixels_per_second
         seconds = min(max(seconds, params.min_travel_time), params.max_travel_time)
-        edges.append(EdgeDefinition(a=names[a], b=names[b], travel_time=round(seconds, 1)))
+        # Rounded twice, so copies of a route that differ by float noise round alike.
+        edges.append(EdgeDefinition(a=names[a], b=names[b], travel_time=round(round(seconds, 6), 1)))
 
     return MapDefinition(
         name=name,
-        width=params.width,
-        height=params.height,
+        width=draft.field.width,
+        height=draft.field.height,
         bases=bases,
         edges=tuple(edges),
+        time_limit=time_limit,
     )
 
 

@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from game import Game
-from game_types import BLUE, NEUTRAL, RED, BaseDefinition, EdgeDefinition, MapDefinition
+from game_types import BLUE, NEUTRAL, PLAYERS, RED, BaseDefinition, EdgeDefinition, MapDefinition
 from loading import load_ai, validate_map
 from main import play_headless
 
@@ -14,6 +14,16 @@ from ml.map_generator import DEFAULT_PARAMS, MapGenParams, generate_map, map_to_
 
 
 SEEDS = range(300)
+# (players, wedges): the usual 1v1, round maps, and maps with empty wedges.
+LAYOUTS = ((2, 2), (3, 3), (2, 3), (4, 6), (8, 8))
+
+
+def layouts(seeds=SEEDS):
+    """Every (players, wedges, seed); fewer seeds for the larger maps."""
+
+    for players, wedges in LAYOUTS:
+        for seed in seeds if wedges == 2 else seeds[:15]:
+            yield players, wedges, seed
 
 
 def routes_by_base(definition):
@@ -47,6 +57,19 @@ def is_mirrored(definition):
     )
 
 
+def is_fair(definition):
+    """True when every player starts with the same bases: the same units, production and
+    routes (by travel time) from each of them."""
+
+    routes = routes_by_base(definition)
+    starts = {}
+    for base in definition.bases:
+        if base.owner != NEUTRAL:
+            own = (base.units, base.production_rate, tuple(sorted(routes[base.id].values())))
+            starts.setdefault(base.owner, []).append(own)
+    return len({tuple(sorted(own)) for own in starts.values()}) == 1
+
+
 def crosses(definition, first, second):
     if {first.a, first.b} & {second.a, second.b}:
         return False
@@ -67,20 +90,26 @@ class MapGeneratorTests(unittest.TestCase):
         maps = {map_to_json(generate_map(seed).definition) for seed in range(50)}
         self.assertEqual(len(maps), 50)
 
-    def test_every_map_is_a_valid_two_player_map(self):
-        for seed in SEEDS:
-            definition = generate_map(seed).definition
+    def test_every_map_seats_the_players_asked_for(self):
+        for players, wedges, seed in layouts():
+            definition = generate_map(seed, players=players, wedges=wedges).definition
             validate_map(definition)
-            self.assertEqual(Game(definition).players, (RED, BLUE), seed)
+            self.assertEqual(Game(definition).players, PLAYERS[:players], seed)
             self.assertTrue(any(base.owner == NEUTRAL for base in definition.bases), seed)
+            # Matches with more players get longer; two players keep the usual three minutes.
+            limit = None if players == 2 else DEFAULT_PARAMS.seconds_per_player * players
+            self.assertEqual(definition.time_limit, limit)
+        with self.assertRaises(ValueError):
+            generate_map(0, players=3, wedges=2)
 
     def test_everything_stays_inside_the_limits(self):
         params = DEFAULT_PARAMS
+        # For a two-wedge map; a map with more wedges has as many bases per wedge.
         smallest = 2 * params.min_bases_per_side
         largest = 2 * params.max_bases_per_side + params.max_centre_bases
-        for seed in SEEDS:
+        for players, wedges, seed in layouts():
             for asymmetry in (None, 1.0):
-                definition = generate_map(seed, asymmetry=asymmetry).definition
+                definition = generate_map(seed, asymmetry=asymmetry, players=players, wedges=wedges).definition
                 for base in definition.bases:
                     self.assertGreaterEqual(base.production_rate, params.min_production)
                     self.assertLessEqual(base.production_rate, params.max_production)
@@ -91,6 +120,8 @@ class MapGeneratorTests(unittest.TestCase):
                     self.assertGreaterEqual(base.units, low)
                     self.assertLessEqual(base.units, high)
                     self.assertEqual(base.units, int(base.units))
+                    if wedges > 2:
+                        continue  # a round map: validate_map keeps its bases on the map
                     self.assertGreaterEqual(base.x, params.field_margin_x)
                     self.assertLessEqual(base.x, params.width - params.field_margin_x)
                     self.assertGreaterEqual(base.y, params.field_top)
@@ -98,15 +129,18 @@ class MapGeneratorTests(unittest.TestCase):
                 for edge in definition.edges:
                     self.assertGreaterEqual(edge.travel_time, params.min_travel_time)
                     self.assertLessEqual(edge.travel_time, params.max_travel_time)
-                self.assertGreaterEqual(len(definition.bases), smallest)
-                self.assertLessEqual(len(definition.bases), largest)
+                self.assertGreaterEqual(len(definition.bases), smallest * wedges // 2)
+                self.assertLessEqual(len(definition.bases), largest * wedges // 2)
                 for neighbours in routes_by_base(definition).values():
                     self.assertLessEqual(len(neighbours), params.max_routes_at_one_base)
 
-    def test_asymmetry_zero_is_an_exact_mirror(self):
+    def test_asymmetry_zero_is_an_exact_mirror_and_fair_to_every_player(self):
         for seed in SEEDS:
             definition = generate_map(seed, asymmetry=0.0).definition
             self.assertTrue(is_mirrored(definition), seed)
+        for players, wedges, seed in layouts():
+            definition = generate_map(seed, asymmetry=0.0, players=players, wedges=wedges).definition
+            self.assertTrue(is_fair(definition), (players, wedges, seed))
 
     def test_asymmetry_breaks_the_mirror(self):
         broken = sum(
@@ -123,13 +157,13 @@ class MapGeneratorTests(unittest.TestCase):
         self.assertLessEqual(max(levels), DEFAULT_PARAMS.max_asymmetry)
 
     def test_routes_never_cross_or_crowd(self):
-        for seed in range(100):
+        for players, wedges, seed in layouts(range(100)):
             for asymmetry in (0.0, 1.0):
-                definition = generate_map(seed, asymmetry=asymmetry).definition
+                definition = generate_map(seed, asymmetry=asymmetry, players=players, wedges=wedges).definition
                 edges = definition.edges
                 for index, first in enumerate(edges):
                     for second in edges[index + 1 :]:
-                        self.assertFalse(crosses(definition, first, second), (seed, asymmetry))
+                        self.assertFalse(crosses(definition, first, second), (players, wedges, seed, asymmetry))
                 bases = definition.bases
                 for index, first in enumerate(bases):
                     for second in bases[index + 1 :]:
@@ -137,11 +171,11 @@ class MapGeneratorTests(unittest.TestCase):
                         self.assertGreaterEqual(distance, DEFAULT_PARAMS.min_base_distance)
 
     def test_each_player_can_afford_a_first_capture(self):
-        for seed in SEEDS:
+        for players, wedges, seed in layouts():
             for asymmetry in (0.0, 1.0):
-                definition = generate_map(seed, asymmetry=asymmetry).definition
+                definition = generate_map(seed, asymmetry=asymmetry, players=players, wedges=wedges).definition
                 owners = {base.id: base for base in definition.bases}
-                for player in (RED, BLUE):
+                for player in PLAYERS[:players]:
                     waits = []
                     for source_id, neighbours in routes_by_base(definition).items():
                         source = owners[source_id]
@@ -183,21 +217,23 @@ class MapGeneratorTests(unittest.TestCase):
             MapGenParams(min_production=5, max_production=1)
 
     def test_saved_map_loads_back_identically(self):
-        definition = generate_map(5).definition
-        with tempfile.TemporaryDirectory() as directory:
-            path = save_map(definition, Path(directory))
-            self.assertEqual(path.name, "generated_5.json")
-            data = json.loads(path.read_text())
+        for players, name in ((2, "generated_5.json"), (3, "generated_3of4_5.json")):
+            definition = generate_map(5, players=players, wedges=4 if players == 3 else 2).definition
+            with tempfile.TemporaryDirectory() as directory:
+                path = save_map(definition, Path(directory))
+                self.assertEqual(path.name, name)
+                data = json.loads(path.read_text())
 
-        # Rebuilt the same way loading.load_map does.
-        loaded = MapDefinition(
-            name=data["name"],
-            width=data["width"],
-            height=data["height"],
-            bases=tuple(BaseDefinition(**base) for base in data["bases"]),
-            edges=tuple(EdgeDefinition(**edge) for edge in data["edges"]),
-        )
-        self.assertEqual(loaded, definition)
+            # Rebuilt the same way loading.load_map does.
+            loaded = MapDefinition(
+                name=data["name"],
+                width=data["width"],
+                height=data["height"],
+                bases=tuple(BaseDefinition(**base) for base in data["bases"]),
+                edges=tuple(EdgeDefinition(**edge) for edge in data["edges"]),
+                time_limit=data.get("time_limit"),
+            )
+            self.assertEqual(loaded, definition)
 
     def test_scripted_ais_can_play_generated_maps(self):
         strategic = load_ai("strategic_ai")
