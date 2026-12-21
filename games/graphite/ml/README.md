@@ -58,6 +58,9 @@ made in `numpy_model.py` too; `tests/test_numpy_model.py` fails until it is.
 - Input features and amount options are only ever added, at the end of their lists. A
   checkpoint carries the lists it was trained with, and loading refuses one whose lists
   have changed in any other way.
+- Generated maps seat any number of players (`generate_map(seed, players=3, wedges=4)`: a
+  round map of four identical wedges, three of them seated). Two-player maps are the same
+  for every seed as they always were, so earlier runs and measurements stay comparable.
 - Generated maps from seed 900,000 on are for measuring; trainers draw their maps below it.
   Trainers check their progress on the first few (so `evaluate --skip-generated 30` judges
   on maps none of them has looked at), and `compare` plays from 900,300 on.
