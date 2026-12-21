@@ -17,6 +17,7 @@ From the game directory:
     .venv/bin/python -m ml checkpoint new ml/runs/demo/random.pt --seed 0
     .venv/bin/python -m ml checkpoint new ml/runs/demo/wide.pt --set width=128 heads=8
     .venv/bin/python -m ml checkpoint show ml/runs/demo/random.pt
+    .venv/bin/python -m ml checkpoint widen checkpoints/beast_ai.pt ml/runs/demo/apex_v3.pt --set feature_set=v3 same_owner=yes
 """
 
 import argparse
@@ -28,7 +29,7 @@ from pathlib import Path
 import torch
 
 from ml.encoding.action_encoder import AMOUNT_OPTIONS
-from ml.encoding.state_encoder import BASE_FEATURES, GLOBAL_FEATURES, PAIR_FEATURES, ROUTE_FEATURES
+from ml.encoding.state_encoder import BASE_FEATURES, GLOBAL_FEATURES, PAIR_FEATURES, ROUTE_FEATURES, feature_columns
 from ml.models import DEFAULT_MODEL, MODELS, PolicyValueModel, build_model, name_of
 
 
@@ -143,6 +144,41 @@ def load_checkpoint(path: str | Path, device: torch.device | str = "cpu", data: 
     )
 
 
+def widen(checkpoint: Checkpoint, **settings) -> Checkpoint:
+    """The checkpoint's network reading more inputs, and playing exactly as before.
+
+    ``settings`` name a larger feature set, one that only adds base and global columns after
+    the old set's (as "v3" does to "v2"), and may turn on ``same_owner``. Every weight is
+    copied. A layer reading new inputs gives them zero weight, on its input side only, so the
+    network plays as it did while training can still move those weights.
+    """
+
+    old = checkpoint.model
+    model = build_model(checkpoint.model_name, **{**asdict(old.config), **settings})
+    before, after = _read_columns(old.config), _read_columns(model.config)
+    for table, columns in before.items():
+        grows = table in ("base_features", "global_features")
+        if after[table][: len(columns)] != columns or (not grows and after[table] != columns):
+            raise ValueError(f"Widening only adds base and global columns after the old ones; {table} differ")
+    weights = model.state_dict()
+    for name, weight in old.state_dict().items():
+        if weights[name].shape[:-1] != weight.shape[:-1] or weights[name].shape[-1] < weight.shape[-1]:
+            raise ValueError(f"Widening only adds inputs; {name} changes shape from {tuple(weight.shape)}")
+        weights[name] = torch.zeros_like(weights[name])
+        weights[name][..., : weight.shape[-1]] = weight
+    model.load_state_dict(weights)
+    return Checkpoint(model, checkpoint.model_name, checkpoint.history + [history_entry("widened", **settings)])
+
+
+def _read_columns(config) -> dict[str, tuple[int, ...]]:
+    """The columns of each input table a graph transformer reads, by position."""
+
+    if config.feature_set:
+        return feature_columns(config.feature_set)
+    tables = ("base_features", "pair_features", "route_features", "global_features")
+    return {table: tuple(range(getattr(config, table))) for table in tables}
+
+
 def history_entry(step: str, **details) -> dict:
     """One line of a checkpoint's history, stamped with the current time."""
 
@@ -212,13 +248,25 @@ def parse_args():
 
     show = commands.add_parser("show", help="Print what a checkpoint contains")
     show.add_argument("path")
+
+    wider = commands.add_parser("widen", help="Save a network reading more inputs, playing as before")
+    wider.add_argument("source")
+    wider.add_argument("path")
+    wider.add_argument(
+        "--set", nargs="+", required=True, metavar="SETTING=VALUE",
+        help="The larger feature set, and same_owner, for example feature_set=v3 same_owner=yes",
+    )
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    if args.command == "new":
-        checkpoint = init_model(RANDOM, args.model, args.seed, **model_settings(args.model, args.set))
+    if args.command in ("new", "widen"):
+        if args.command == "new":
+            checkpoint = init_model(RANDOM, args.model, args.seed, **model_settings(args.model, args.set))
+        else:
+            source = load_checkpoint(args.source)
+            checkpoint = widen(source, **model_settings(source.model_name, args.set))
         path = save_checkpoint(args.path, checkpoint.model, checkpoint.history)
         print(f"Saved {path}")
     else:

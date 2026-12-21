@@ -7,7 +7,8 @@ How a position flows through it:
 2. Several attention layers let every base look at every other base and
    update its description. How strongly base A listens to base B is learned,
    and nudged by what we know about the pair: is there a route, how long is
-   it, how far apart are they, and what would a capture along it cost now.
+   it, how far apart are they, what would a capture along it cost now, and
+   (with ``same_owner``) do both belong to the same player.
 3. To score a route, the source's description, the target's description, and
    the pair's features are combined. One small layer (or more, see
    ``route_layers``) turns that into a route score and a score for each
@@ -30,6 +31,7 @@ from torch.nn.functional import scaled_dot_product_attention
 from ml.encoding.action_encoder import AMOUNT_OPTIONS, JUST_ENOUGH
 from ml.models import amounts as free_amounts
 from ml.encoding.state_encoder import (
+    BASE_FEATURES,
     COLUMNS_BEFORE_V2,
     GLOBAL_FEATURES,
     PAIR_FEATURES,
@@ -66,6 +68,9 @@ class GraphTransformerConfig:
     # every network before 2026-10-09; the name of a set in FEATURE_SETS (ml/encoding/state_encoder.py,
     # e.g. "v2") reads exactly its columns, by name, and the four counts above follow the set.
     feature_set: str = ""
+    # Add to every pair of bases whether one player owns both (added 2026-12-21), from the
+    # ``owner_label`` column, so a base can add up one enemy's bases among several enemies.
+    same_owner: bool = False
 
     def __post_init__(self):
         if self.feature_set:
@@ -92,7 +97,7 @@ class GraphTransformer(PolicyValueModel):
                 self.register_buffer(f"_{table}_columns", torch.tensor(columns, dtype=torch.long), persistent=False)
         # The fixed route table, what a capture along each route costs now, and
         # one more live flag: can this route send "just enough" right now?
-        pair_inputs = config.pair_features + config.route_features + 1
+        pair_inputs = config.pair_features + config.route_features + 1 + config.same_owner
 
         self.embed_bases = nn.Linear(config.base_features, width)
         self.embed_globals = nn.Linear(config.global_features, width)
@@ -131,14 +136,15 @@ class GraphTransformer(PolicyValueModel):
         batch, bases = inputs.base_mask.shape
 
         can_send_just_enough = inputs.allowed[..., JUST_ENOUGH : JUST_ENOUGH + 1].float()
-        pairs = torch.cat(
-            (
-                self._read(inputs.pair_features, "pair_features"),
-                self._read(inputs.route_features, "route_features"),
-                can_send_just_enough,
-            ),
-            dim=-1,
-        )
+        pairs = [
+            self._read(inputs.pair_features, "pair_features"),
+            self._read(inputs.route_features, "route_features"),
+            can_send_just_enough,
+        ]
+        if config.same_owner:
+            label = inputs.base_features[..., _OWNER_LABEL]
+            pairs.append(((label[:, :, None] == label[:, None, :]) & (label[:, :, None] > 0)).float()[..., None])
+        pairs = torch.cat(pairs, dim=-1)
 
         # One attention nudge per layer and head, and no listening to padding.
         bias = self.pair_bias(pairs).view(batch, bases, bases, config.layers, config.heads)
@@ -187,6 +193,9 @@ class GraphTransformer(PolicyValueModel):
         if self.config.feature_set:
             return values.index_select(-1, getattr(self, f"_{table}_columns"))
         return values[..., : getattr(self.config, table)]
+
+
+_OWNER_LABEL = BASE_FEATURES.index("owner_label")
 
 
 class AttentionBlock(nn.Module):

@@ -59,7 +59,9 @@ DEFAULTS = {
     "amounts": "options",
     "amount_curves": CURVES,
     "feature_set": "",
+    "same_owner": False,
 }
+_OWNER_LABEL = BASE_FEATURES.index("owner_label")
 
 
 # ---- Reading a checkpoint without PyTorch -------------------------------------------------
@@ -183,14 +185,15 @@ class NumpyModel:
         allowed = legal.allowed
         usable = allowed.any(axis=-1)
 
-        pairs = np.concatenate(
-            (
-                self._read(state.pair_features, "pair_features"),
-                self._read(state.route_features, "route_features"),
-                allowed[..., JUST_ENOUGH : JUST_ENOUGH + 1].astype(np.float32),
-            ),
-            axis=-1,
-        )
+        pairs = [
+            self._read(state.pair_features, "pair_features"),
+            self._read(state.route_features, "route_features"),
+            allowed[..., JUST_ENOUGH : JUST_ENOUGH + 1].astype(np.float32),
+        ]
+        if config["same_owner"]:
+            label = state.base_features[:, _OWNER_LABEL]
+            pairs.append(((label[:, None] == label[None, :]) & (label[:, None] > 0)).astype(np.float32)[..., None])
+        pairs = np.concatenate(pairs, axis=-1)
         # One attention nudge per layer and head: [layers, heads, listener, speaker].
         bias = self._linear("pair_bias.2", _relu(self._linear("pair_bias.0", pairs)))
         bias = bias.reshape(bases, bases, config["layers"], heads).transpose(2, 3, 0, 1)
