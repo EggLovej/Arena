@@ -2,7 +2,9 @@
 
 The maps are ones training never sees: the hand-made 1v1 maps in ``maps/``
 plus generated maps from seeds reserved for evaluation. Every pairing is
-played from both seats, so an unfair map cannot flatter either side.
+played from every seat, so an unfair map cannot flatter any side. A trainer's
+network is also measured with more players (``evaluate_model``): it takes one
+seat, the opponent all the others.
 
 A player is named by a short text (all of them are in ml/play/players.py):
 
@@ -18,6 +20,7 @@ From the game directory:
 """
 
 import argparse
+import itertools
 import os
 import statistics
 import sys
@@ -28,7 +31,7 @@ from dataclasses import dataclass
 from multiprocessing import Pool
 
 from game import Game
-from game_types import BLUE, RED, MapDefinition
+from game_types import BLUE, PLAYERS, RED, MapDefinition
 from loading import available_maps, load_map
 
 from ml.map_generator import generate_map
@@ -46,29 +49,32 @@ TRAINING = "network in training"  # how ``evaluate_model`` names the network it 
 
 @dataclass(frozen=True)
 class MatchPlan:
-    """One game to play: which map, which seat the candidate takes, against whom."""
+    """One game to play: which map, which seat the candidate takes, against whom.
+
+    The opponent takes every other seat of a map for ``players``."""
 
     map_set: str  # "bundled" or "generated"
     map_key: str  # map name, or the seed as text
     candidate_seat: int
     opponent: str
     repeat: int
+    players: int = 2
 
 
 @dataclass(frozen=True)
 class MatchResult:
     plan: MatchPlan
-    outcome: str  # "win", "draw", or "loss", from the candidate's side
+    result: float  # the candidate's placement, +1 first to -1 last (see ``placements``)
     seconds: float  # game time when the match ended
+    timed_out: bool  # the game reached its time limit
 
 
 @dataclass(frozen=True)
 class Summary:
     games: int
-    wins: int
-    draws: int
-    losses: int
-    score: float  # wins count 1, draws count 1/2
+    wins: int  # games the candidate placed first in
+    # Placements from 0 (last) to 1 (first); a 1v1 draw counts 1/2.
+    score: float
     margin: float  # the score would likely land within this much if replayed (95%)
     decided: float  # share of games that ended before the time limit
     median_seconds: float
@@ -79,28 +85,26 @@ class Evaluation:
         self.candidate = candidate
         self.results = results
 
-    def summary(self, opponent: str | None = None, map_set: str | None = None) -> Summary:
-        """Totals over all games, or only those against one opponent or on one map set."""
+    def summary(self, opponent: str | None = None, map_set: str | None = None, players: int | None = None) -> Summary:
+        """Totals over all games, or only those against one opponent, on one map set or with one player count."""
 
         chosen = [
             result
             for result in self.results
-            if opponent in (None, result.plan.opponent) and map_set in (None, result.plan.map_set)
+            if opponent in (None, result.plan.opponent)
+            and map_set in (None, result.plan.map_set)
+            and players in (None, result.plan.players)
         ]
         games = len(chosen)
-        wins = sum(result.outcome == "win" for result in chosen)
-        draws = sum(result.outcome == "draw" for result in chosen)
-        points = wins + draws / 2
+        points = sum((result.result + 1) / 2 for result in chosen)
         # Two imaginary wins and two losses keep the margin honest when every game went the same way.
         adjusted = (points + 2) / (games + 4)
         return Summary(
             games=games,
-            wins=wins,
-            draws=draws,
-            losses=games - wins - draws,
+            wins=sum(result.result == 1 for result in chosen),
             score=points / games if games else 0.0,
             margin=1.96 * (adjusted * (1 - adjusted) / (games + 4)) ** 0.5,
-            decided=1 - draws / games if games else 0.0,
+            decided=1 - sum(result.timed_out for result in chosen) / games if games else 0.0,
             median_seconds=statistics.median(result.seconds for result in chosen) if chosen else 0.0,
         )
 
@@ -111,13 +115,10 @@ class Evaluation:
         rows += [(f"on {map_set} maps", self.summary(map_set=map_set)) for map_set in map_sets]
         rows.append(("overall", self.summary()))
 
-        lines = [f"{'':22}{'games':>6}{'wins':>6}{'draws':>7}{'losses':>8}{'score':>16}{'decided':>9}{'median length':>15}"]
+        lines = [f"{'':22}{'games':>6}{'wins':>6}{'score':>16}{'decided':>9}{'median length':>15}"]
         for label, s in rows:
             score = f"{s.score:6.1%} ± {s.margin:4.1%}"
-            lines.append(
-                f"{label:22}{s.games:6d}{s.wins:6d}{s.draws:7d}{s.losses:8d}{score:>16}"
-                f"{s.decided:9.0%}{s.median_seconds:14.0f}s"
-            )
+            lines.append(f"{label:22}{s.games:6d}{s.wins:6d}{score:>16}{s.decided:9.0%}{s.median_seconds:14.0f}s")
         return "\n".join(lines)
 
 
@@ -177,9 +178,11 @@ def evaluate_model(
     models: dict | None = None,
     min_send_gap: int = 0,
     seed: int = 0,
+    players: Iterable[int] = (2,),
 ) -> Evaluation:
-    """``evaluate`` for a network in training, played by its trainer's ``RolloutPool``: both
-    seats on the first ``generated_maps`` evaluation maps against each opponent.
+    """``evaluate`` for a network in training, played by its trainer's ``RolloutPool``: every
+    seat of the first ``generated_maps`` evaluation maps for each player count against each
+    opponent, which takes the other seats.
 
     ``models`` holds the opponents that are networks, by name. Every network here plays under
     ``min_send_gap``; the scripted AIs play as always. The same seed every time compares
@@ -191,23 +194,24 @@ def evaluate_model(
 
     networks = {TRAINING: model, **(models or {})}
     plans = [
-        MatchPlan(map_set, map_key, seat, opponent, 0)
+        MatchPlan(map_set, map_key, seat, opponent, 0, count)
+        for count in players
         for opponent in opponents
         for map_set, map_key in evaluation_maps(generated_maps, bundled_maps=False)
-        for seat in (RED, BLUE)
+        for seat in PLAYERS[:count]
     ]
     matchups = []
     for plan in plans:
-        seats = {
-            plan.candidate_seat: Seat(TRAINING, min_send_gap=min_send_gap),
-            -plan.candidate_seat: Seat(plan.opponent, min_send_gap=min_send_gap if plan.opponent in networks else 0),
-        }
-        matchups.append(Matchup(generate_map(int(plan.map_key)).definition, seats[RED], seats[BLUE]))
+        opponent = Seat(plan.opponent, min_send_gap=min_send_gap if plan.opponent in networks else 0)
+        seats = tuple(
+            Seat(TRAINING, min_send_gap=min_send_gap) if player == plan.candidate_seat else opponent
+            for player in PLAYERS[: plan.players]
+        )
+        matchups.append(Matchup(generate_map(int(plan.map_key), players=plan.players).definition, seats))
 
     results = []
     for plan, record in zip(plans, pool.play(matchups, networks, seed=seed)):
-        outcome = "draw" if record.winner is None else "win" if record.winner == plan.candidate_seat else "loss"
-        results.append(MatchResult(plan, outcome, record.ticks * 0.1))
+        results.append(MatchResult(plan, record.results[plan.candidate_seat], record.ticks * 0.1, record.timed_out))
     return Evaluation(TRAINING, results)
 
 
@@ -249,13 +253,35 @@ def play_match(
     return game
 
 
-def outcome_for(game: Game, seat: int) -> str:
-    if game.winner() == seat:
-        return "win"
-    # Out of the game is a loss even if the others have not finished yet.
-    if seat not in game.living_players() or game.winner() is not None:
-        return "loss"
-    return "draw"
+def placements(game: Game, knocked_out: dict[int, int]) -> dict[int, float]:
+    """Every player's result, evenly spaced from +1 for first place to -1 for last.
+
+    The last player standing comes first. Knocked-out players come last, the later out the
+    higher; ``knocked_out`` holds the tick each went out. Players still in at the time limit
+    come before them: in a 1v1 they share both places, a draw worth 0 as on the leaderboard;
+    with more players they are ranked by production, so waiting for the clock does not pay.
+    Players level on a rank share its places.
+    """
+
+    living = game.living_players()
+    production = dict.fromkeys(game.players, 0.0)
+    for base in game.bases.values():
+        if base.owner in production:
+            production[base.owner] += base.production_rate
+
+    def standing(player: int) -> tuple:
+        if player in living:
+            return (1, production[player] if len(game.players) > 2 else 0.0)
+        return (0, knocked_out[player])
+
+    order = sorted(game.players, key=standing, reverse=True)
+    last = len(order) - 1
+    results, place = {}, 0
+    for _, level in itertools.groupby(order, key=standing):
+        level = list(level)
+        results.update(dict.fromkeys(level, 1 - (2 * place + len(level) - 1) / last))
+        place += len(level)
+    return results
 
 
 def _prepare_worker() -> None:
@@ -279,12 +305,15 @@ def _play(job: tuple) -> MatchResult:
         -plan.candidate_seat: load_player(plan.opponent, greedy, seed + 1),
     }
     game = play_match(definition, players[RED], players[BLUE], max_seconds)
-    return MatchResult(plan, outcome_for(game, plan.candidate_seat), game.time_seconds)
+    # A 1v1 ends at the first knockout, so every player out went out on the last tick.
+    knocked_out = {player: game.tick for player in game.players if player not in game.living_players()}
+    result = placements(game, knocked_out)[plan.candidate_seat]
+    return MatchResult(plan, result, game.time_seconds, not game.is_finished())
 
 
 def _print_progress(results: list[MatchResult], total: int, started: float) -> None:
-    wins = sum(result.outcome == "win" for result in results)
-    draws = sum(result.outcome == "draw" for result in results)
+    wins = sum(result.result == 1 for result in results)
+    draws = sum(result.result == 0 for result in results)
     line = (
         f"  {len(results):4d}/{total} games   {wins} wins, {draws} draws, "
         f"{len(results) - wins - draws} losses   {time.perf_counter() - started:4.0f}s"

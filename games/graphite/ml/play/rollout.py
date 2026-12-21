@@ -3,7 +3,9 @@
 A "rollout" is a game played to collect experience. Both trainers start
 here: imitation records a scripted teacher, self-play records the network.
 
-Each seat is filled either by an AI file from ``ais/`` or by a model. Games
+A matchup fills every seat of its map, in the order of ``PLAYERS``, with an
+AI file from ``ais/`` or a model. A game ends when one player is left, or at
+the map's time limit (``max_seconds`` for maps without one). Games
 advance tick by tick in lockstep, and every model answers all of its games'
 positions in one batch, which is far faster than asking one at a time. A
 pool of worker processes can also leave the models to one server on the GPU
@@ -17,8 +19,8 @@ an amount option; its trajectory says so (``free_amounts``).
 
 From the game directory:
 
-    .venv/bin/python -m ml rollout --red untrained --blue strategic_ai --games 64
-    .venv/bin/python -m ml rollout --red untrained --blue untrained --games 256 --workers 8
+    .venv/bin/python -m ml rollout --seats untrained strategic_ai --games 64
+    .venv/bin/python -m ml rollout --seats untrained untrained strategic_ai --games 256 --workers 8
 """
 
 import argparse
@@ -34,7 +36,7 @@ import numpy as np
 import torch
 
 from game import Game
-from game_types import BLUE, RED, MapDefinition, SendAction
+from game_types import PLAYERS, MapDefinition, SendAction
 
 from ml.encoding.action_encoder import (
     AMOUNT_OPTIONS,
@@ -54,7 +56,7 @@ from ml.encoding.state_encoder import (
     build_layout,
     encode_state,
 )
-from ml.evaluation.evaluate import MATCH_SECONDS, outcome_for
+from ml.evaluation.evaluate import MATCH_SECONDS, placements
 from ml.map_generator import generate_map
 from ml.models import PolicyValueModel, build_model, name_of
 from ml.play.inference import BufferShape, InferenceServer, LocalInference, RemoteInference, Request
@@ -76,8 +78,7 @@ class Seat:
 @dataclass(frozen=True)
 class Matchup:
     map: MapDefinition
-    red: Seat
-    blue: Seat
+    seats: tuple[Seat, ...]  # one per player of the map, in the order of PLAYERS
 
 
 @dataclass
@@ -86,7 +87,8 @@ class Trajectory:
 
     seat: int
     player: str
-    outcome: str  # "win", "draw", or "loss" for this seat
+    result: float  # this seat's placement, +1 first to -1 last (``evaluate.placements``)
+    end_tick: int  # when the game ended for this seat: its knockout, or the game's end
     base_ids: tuple[str, ...]
     pair_features: np.ndarray  # [bases, bases, pair features]; the same for every decision
     base_features: np.ndarray  # [decisions, bases, base features]
@@ -158,6 +160,8 @@ class GameRecord:
     matchup: Matchup
     winner: int | None
     ticks: int
+    timed_out: bool  # the game reached its time limit
+    results: dict[int, float]  # every seat's placement, as in ``Trajectory.result``
     # Every move made, as (tick, seat, source ID, target ID, units). Enough to replay the game exactly.
     actions: list[tuple[int, int, str, str, int]]
     trajectories: list[Trajectory] = field(default_factory=list)
@@ -254,13 +258,12 @@ def _positions_to_decide(
     asked, request = [], Request([], [], [])
     for run in running:
         run.moves = {}
-        # Both seats see the same position, so the snapshot and the fleet
+        # Every seat sees the same position, so the snapshot and the fleet
         # timelines are built once and shared.
-        red_state = run.game.view_for(RED)
-        states = {RED: red_state, BLUE: replace(red_state, player_id=BLUE)}
+        shared = run.game.view_for(PLAYERS[0])
         timelines = None
         for seat, spec in run.seats.items():
-            state = states[seat]
+            state = replace(shared, player_id=seat)
             by_model = spec.player in model_names
             if by_model and (run.game.tick % decision_interval or not run.may_send(seat)):
                 continue
@@ -365,8 +368,11 @@ class RolloutPool:
             )
             largest_hand = max(len(hand) for hand in hands)
             per_group = -(-min(settings.get("parallel_games", 64), largest_hand) // RemoteInference.groups)
-            # Room for both seats of every game in a group.
-            shape = BufferShape(rows=2 * per_group, bases=max(len(matchup.map.bases) for matchup in matchups))
+            # Room for every seat of every game in a group.
+            shape = BufferShape(
+                rows=max(len(matchup.seats) for matchup in matchups) * per_group,
+                bases=max(len(matchup.map.bases) for matchup in matchups),
+            )
             links = server.open(len(hands), shape)
             packed = {}
         else:
@@ -462,7 +468,9 @@ class _Recorder:
             self.log_probabilities.append(log_p)
             self.values.append(value)
 
-    def trajectory(self, seat: int, player: str, outcome: str, layout, by_model: bool, free: bool) -> Trajectory:
+    def trajectory(
+        self, seat: int, player: str, result: float, end_tick: int, layout, by_model: bool, free: bool
+    ) -> Trajectory:
         bases = len(layout.base_ids)
         count = len(self.ticks)
         choices = np.array(
@@ -473,7 +481,8 @@ class _Recorder:
         return Trajectory(
             seat=seat,
             player=player,
-            outcome=outcome,
+            result=result,
+            end_tick=end_tick,
             base_ids=layout.base_ids,
             pair_features=layout.pair_features,
             # Explicit shapes, so a seat that never had a decision still gives well-formed arrays.
@@ -501,14 +510,15 @@ class _RunningGame:
         self.index = index
         self.matchup = matchup
         self.game = Game(matchup.map)
-        self.max_ticks = round(max_seconds / self.game.seconds_per_tick)
-        self.layout = build_layout(self.game.view_for(RED))
-        self.seats = {RED: matchup.red, BLUE: matchup.blue}
+        self.max_ticks = round((matchup.map.time_limit or max_seconds) / self.game.seconds_per_tick)
+        self.layout = build_layout(self.game.view_for(PLAYERS[0]))
+        self.seats = dict(zip(self.game.players, matchup.seats, strict=True))
         self.recorders = {seat: _Recorder(self.layout.routes) for seat, spec in self.seats.items() if spec.record}
         self.moves: dict[int, SendAction | None] = {}
         self.actions: list[tuple[int, int, str, str, int]] = []
         self.players: dict = {}  # scripted players by seat
         self.last_send: dict[int, int] = {}  # the tick of each seat's last accepted send
+        self.knocked_out: dict[int, int] = {}  # the tick each knocked-out seat went out
 
     def may_send(self, seat: int) -> bool:
         """False while a seat with a send gap is still waiting after its last send."""
@@ -527,21 +537,28 @@ class _RunningGame:
         for seat, action in self.moves.items():
             if action is not None and seat not in rejected:
                 self.last_send[seat] = tick
+        living = self.game.living_players()
+        for seat in self.seats:
+            if seat not in living:
+                self.knocked_out.setdefault(seat, self.game.tick)
         return not self.game.is_finished() and self.game.tick < self.max_ticks
 
     def finish(self, model_names: set[str], free: set[str]) -> GameRecord:
+        results = placements(self.game, self.knocked_out)
         trajectories = [
             recorder.trajectory(
                 seat,
                 self.seats[seat].player,
-                outcome_for(self.game, seat),
+                results[seat],
+                self.knocked_out.get(seat, self.game.tick),
                 self.layout,
                 by_model=self.seats[seat].player in model_names,
                 free=self.seats[seat].player in free,
             )
             for seat, recorder in self.recorders.items()
         ]
-        return GameRecord(self.matchup, self.game.winner(), self.game.tick, self.actions, trajectories)
+        timed_out = not self.game.is_finished()
+        return GameRecord(self.matchup, self.game.winner(), self.game.tick, timed_out, results, self.actions, trajectories)
 
 
 def _prepare_worker() -> None:
@@ -571,8 +588,12 @@ def _play_in_worker(job) -> list[GameRecord]:
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--red", default="untrained", help='"untrained", a checkpoint path, or an AI name')
-    parser.add_argument("--blue", default="strategic_ai")
+    parser.add_argument(
+        "--seats",
+        nargs="+",
+        default=["untrained", "strategic_ai"],
+        help='One player per seat, in seat order: "untrained", a checkpoint path, or an AI name',
+    )
     parser.add_argument("--games", type=int, default=64)
     parser.add_argument("--first-seed", type=int, default=0, help="Map seed of the first game")
     parser.add_argument("--parallel-games", type=int, default=64, help="Games in progress at once, per process")
@@ -587,14 +608,15 @@ def main() -> None:
 
     args = parse_args()
     models = {}
-    for player in {args.red, args.blue}:
+    for player in set(args.seats):
         if player == "untrained":
             models[player] = init_model("random", seed=0).model
         elif player.endswith(".pt"):
             models[player] = init_model(player).model
 
+    seats = tuple(Seat(player, record=True) for player in args.seats)
     matchups = [
-        Matchup(generate_map(args.first_seed + index).definition, Seat(args.red, record=True), Seat(args.blue, record=True))
+        Matchup(generate_map(args.first_seed + index, players=len(seats)).definition, seats)
         for index in range(args.games)
     ]
     settings = dict(parallel_games=args.parallel_games, decision_interval=args.decision_interval, seed=0)
@@ -611,8 +633,7 @@ def main() -> None:
 
     decisions = count_decisions(records)
     ticks = sum(record.ticks for record in records)
-    red_wins = sum(record.winner == RED for record in records)
-    blue_wins = sum(record.winner == BLUE for record in records)
+    wins = [sum(record.winner == player for record in records) for player in PLAYERS[: len(seats)]]
     megabytes = sum(
         array.nbytes
         for record in records
@@ -626,8 +647,8 @@ def main() -> None:
         )
     ) / 1e6
 
-    print(f"{args.red} (red) vs {args.blue} (blue): {len(records)} games on generated maps")
-    print(f"  red wins {red_wins}, blue wins {blue_wins}, draws {len(records) - red_wins - blue_wins}")
+    print(f"{' vs '.join(args.seats)}: {len(records)} games on generated maps")
+    print(f"  wins by seat {', '.join(map(str, wins))}; no winner {len(records) - sum(wins)}")
     print(f"  {ticks:,} game ticks, {decisions:,} recorded decisions, {megabytes:,.0f} MB of training data")
     print(f"  {seconds:.1f}s playing" + (f" (+{ready - started:.1f}s starting {args.workers} processes)" if args.workers > 1 else ""))
     print(f"  {decisions / seconds:,.0f} decisions/s, {len(records) / seconds:.1f} games/s")

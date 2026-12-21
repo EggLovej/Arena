@@ -82,7 +82,7 @@ class SplitTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         matchups = [
-            Matchup(generate_map(seed).definition, Seat("strategic_ai", True), Seat("aggressive_ai"))
+            Matchup(generate_map(seed).definition, (Seat("strategic_ai", True), Seat("aggressive_ai")))
             for seed in range(12)
         ]
         cls.games = [record.trajectories for record in play_games(matchups, max_seconds=10)]
@@ -120,8 +120,9 @@ class TrainCommandTests(unittest.TestCase):
         self.assertEqual((args.games, args.learning_rate, args.init), (50, 0.01, "some/model.pt"))
         self.assertEqual(args.opponents, ["careful_ai", "aggressive_ai"])
 
-        args = parse("selfplay", "--run", "x", "--rounds", "7", "--opponents", "self", "careful_ai")
+        args = parse("selfplay", "--run", "x", "--rounds", "7", "--opponents", "self", "careful_ai", "--players", "2", "3")
         self.assertEqual((args.trainer, args.rounds, args.opponents), ("selfplay", 7, ["self", "careful_ai"]))
+        self.assertEqual(args.players, [2, 3])
         self.assertEqual(args.learning_rate, SelfPlaySettings().learning_rate)
 
 

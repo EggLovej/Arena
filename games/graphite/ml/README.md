@@ -45,6 +45,24 @@ How the committed networks were made is in their own history (`ml checkpoint sho
   lowered step by step: `--min-send-gap 10` (250 rounds, the second time 100), then 9, 8, … 2
   and none, 50 rounds each. Apex plays it at temperature 0.2.
 
+## More than two players
+
+Self-play can seat more players: `--players 2 3 4` mixes the counts game by game, a game of
+n counting as n/2 of `--games-per-round`. A seat's result is its placement, from +1 for the
+winner to -1 for the first player out (`evaluation/evaluate.py: placements`); players still in
+at the time limit are ranked by production, so waiting does not pay. The trainer's evaluation
+then also reports, per player count, the score, the game length and how often the time limit
+was reached (a sign of passive play). From an existing network, for example Apex:
+
+```bash
+.venv/bin/python -m ml train selfplay --run ffa --init checkpoints/beast_ai.pt --players 2 3 4 \
+    --opponents self strategic_ai "starting model" "earlier model" \
+    --value-only-rounds 15 --material-hint 0 --entropy-weight 0.001
+```
+
+The opponents other than `self` take every seat but the network's, so copies of the network
+cannot learn to leave each other alone.
+
 ## Playing without PyTorch
 
 The website plays the bots in the visitor's browser, where PyTorch cannot run, so
@@ -88,7 +106,7 @@ Wherever a player is named (evaluate, compare, a trainer's opponents, `ml beast`
 | `evaluate` | Play a player against opponents on fresh maps | `-m ml evaluate --candidate ml/runs/latest.pt --skip-generated 30` |
 | `compare` | Rate the saved rounds of several runs on one scale (live board while it plays) | `-m ml compare --name a_vs_b --run "a/seed 0=ml/runs/a" --run "b/seed 0=ml/runs/b" --rounds 0 50 100` |
 | `beast` | Show or change who Beast AI (Apex, our strongest player) is | `-m ml beast set "network:..." --why "..."` |
-| `rollout` | Play many games at once, report speed | `-m ml rollout --red untrained --blue strategic_ai --games 64` |
+| `rollout` | Play many games at once, report speed | `-m ml rollout --seats untrained strategic_ai --games 64` |
 | `checkpoint` | Create or inspect a checkpoint (`--set amounts=free feature_set=v2`: free amounts, the v2 inputs) | `-m ml checkpoint new ml/runs/x.pt --set width=128 layers=8` |
 | `maps` | Browse generated maps | `-m ml maps` |
 

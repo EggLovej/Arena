@@ -15,6 +15,11 @@ Every round has three steps:
 Unlike imitation there is no right answer to copy, only results. That is why
 this can grow past any teacher.
 
+Games can seat more than two players (``SelfPlaySettings.players``). A game's
+result is then each seat's placement, from +1 for the winner to -1 for the
+first player out (``evaluate.placements``), and a seat's moves are judged up
+to its own knockout.
+
 Started through ``ml/training/train.py``:
 
     .venv/bin/python -m ml train selfplay --run from_scratch
@@ -30,7 +35,7 @@ import numpy as np
 import torch
 from torch.nn.functional import mse_loss
 
-from game_types import BLUE, RED
+from game_types import PLAYERS
 
 from ml.device import default_device, release_cached_memory
 from ml.encoding.state_encoder import BASE_FEATURES, GLOBAL_FEATURES, PAIR_FEATURES, UNITS_REFERENCE
@@ -41,12 +46,13 @@ from ml.models.checkpoint import history_entry, init_model, load_checkpoint
 from ml.models.policy import entropy_parts, log_probability
 from ml.play.rollout import WAIT, GameRecord, Matchup, RolloutPool, Seat, Trajectory
 from ml.training.dataset import DecisionSet
-from ml.training.imitation import OUTCOME_VALUE
 from ml.training.runlog import RunLog
 
 
-SELF = "self"  # in ``opponents``: the network plays both seats
+SELF = "self"  # in ``opponents``: the network plays every seat
 START = "starting model"  # the frozen copy of the network this run began with
+EARLIER = "earlier model"  # one of this run's earlier rounds, drawn anew every round
+NETWORKS = (SELF, START, EARLIER)  # the opponents that are networks of this run
 
 _UNITS_SHARE = GLOBAL_FEATURES.index("my_units_share")
 _PRODUCTION_SHARE = GLOBAL_FEATURES.index("my_production_share")
@@ -61,9 +67,17 @@ _LOG_UNITS = math.log1p(UNITS_REFERENCE)  # the encoder's scale for unit counts
 class SelfPlaySettings:
     # ---- Games -------------------------------------------------------------------
     rounds: int = 100
+    # Counted in 1v1 games: a round plays games until they hold twice this many seats, so a
+    # game of n players counts as n/2 games and an update stays the same size whatever the mix.
     games_per_round: int = 96
-    # One opponent per game, taken in turn. "self" puts the network in both
-    # seats; any other name is an AI file the network plays against.
+    # How many players each game seats, taken in turn: (2,) is 1v1 only, (2, 3, 4) a mix.
+    # Games of more than two are played on generated maps with a wedge per player, plus now
+    # and then a spare one left neutral, so the player count cannot be read off the map.
+    players: tuple[int, ...] = (2,)
+    # One opponent per game, taken in turn. "self" puts the network in every seat. Any other
+    # name takes every seat but the network's, which moves round from game to game: an AI file,
+    # START or EARLIER. Opponents that are not copies of the network keep it from learning that
+    # copies of itself leave each other alone.
     opponents: tuple[str, ...] = (SELF,)
     # Each seat of each game contributes at most this many decisions to the
     # update, picked at random. Neighbouring ticks are nearly identical.
@@ -78,14 +92,16 @@ class SelfPlaySettings:
 
     # ---- Judging moves -----------------------------------------------------------
     # A result one tick further away counts this much less. 0.999 halves the
-    # weight of a result every 69 seconds of game time.
+    # weight of a result every 69 seconds of game time. A seat's result counts from
+    # its own knockout, or from the game's end if it was never knocked out.
     discount: float = 0.999
     # How far ahead a move is judged. Near 1, by the rest of the game; near 0,
     # only by how the position looked one decision later.
     lookahead: float = 0.99
     # Until the value output has learned to judge positions, a rule of thumb
     # helps it: a larger share of production and units is better. Its weight
-    # starts here and fades to zero over the given number of rounds.
+    # starts here and fades to zero over the given number of rounds. A network
+    # that already judges positions (a warm start) needs none: set it to 0.
     material_hint: float = 0.5
     material_hint_rounds: int = 50
 
@@ -209,9 +225,16 @@ def train_selfplay(
 
         for round_number in range(first_round, settings.rounds + 1):
             # 1. Play.
+            matchups = make_matchups(settings, rng)
+            models = {SELF: model}
+            if START in settings.opponents:
+                models[START] = starting_model
+            if EARLIER in settings.opponents:
+                earlier = log.folder / f"round_{int(rng.integers(round_number)):04d}.pt"
+                models[EARLIER] = load_checkpoint(earlier).model
             records = pool.play(
-                make_matchups(settings, rng),
-                {SELF: model},
+                matchups,
+                models,
                 seed=int(rng.integers(2**31)),
                 decision_interval=settings.decision_interval,
                 max_seconds=settings.max_seconds,
@@ -293,18 +316,28 @@ def train_selfplay(
 
 
 def make_matchups(settings: SelfPlaySettings, rng: np.random.Generator) -> list[Matchup]:
-    matchups = []
-    for number in range(settings.games_per_round):
+    """One round's games: opponents and player counts taken in turn, until the games hold
+    as many seats as ``games_per_round`` 1v1 games."""
+
+    matchups, seats, number = [], 0, 0
+    network = Seat(SELF, record=True, min_send_gap=settings.min_send_gap)
+    while seats < 2 * settings.games_per_round:
         opponent = settings.opponents[number % len(settings.opponents)]
+        turn = number // len(settings.opponents)
+        players = settings.players[turn % len(settings.players)]
         # Training maps come from below the seeds that are reserved for evaluation.
-        definition = generate_map(int(rng.integers(FIRST_EVALUATION_SEED))).definition
-        network = Seat(SELF, record=True, min_send_gap=settings.min_send_gap)
+        seed = int(rng.integers(FIRST_EVALUATION_SEED))
+        wedges = players if players == 2 else players + int(rng.integers(2))
+        definition = generate_map(seed, players=players, wedges=wedges).definition
         if opponent == SELF:
-            matchups.append(Matchup(definition, network, network))
-        elif (number // len(settings.opponents)) % 2 == 0:
-            matchups.append(Matchup(definition, network, Seat(opponent)))
+            lineup = (network,) * players
         else:
-            matchups.append(Matchup(definition, Seat(opponent), network))
+            other = Seat(opponent, min_send_gap=settings.min_send_gap if opponent in NETWORKS else 0)
+            mine = (turn // len(settings.players)) % players
+            lineup = tuple(network if seat == mine else other for seat in range(players))
+        matchups.append(Matchup(definition, lineup))
+        seats += players
+        number += 1
     return matchups
 
 
@@ -388,27 +421,27 @@ def adapted_learning_rate(current: float, policy_change: float, settings: SelfPl
 
 def judge_moves(
     trajectory: Trajectory,
-    final_tick: int,
+    players: int,
     settings: SelfPlaySettings,
     hint: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Score every decision of one seat in one game.
+    """Score every decision of one seat in a game of ``players``.
 
     Returns the advantage of each decision, and the target for the value
-    output: the game's result (+1, 0, or -1), discounted by how many ticks
-    away the end was.
+    output: the seat's result (its placement, from +1 to -1), discounted by
+    how many ticks away the seat's end was.
     """
 
-    result = OUTCOME_VALUE[trajectory.outcome]
     ticks = trajectory.tick.astype(np.float64)
-    value_target = settings.discount ** (final_tick - ticks) * result
+    value_target = settings.discount ** (trajectory.end_tick - ticks) * trajectory.result
 
     # What was expected at each decision: the network's own value, plus the
     # rule of thumb while it still carries weight. Both shares run from 0 to
-    # 1; an even position has 0.5 of each and counts as zero.
+    # 1 and weigh mine against all enemies together, so an even position has
+    # 1/players of each and counts as zero.
     units_share = trajectory.global_features[:, _UNITS_SHARE].astype(np.float64)
     production_share = trajectory.global_features[:, _PRODUCTION_SHARE].astype(np.float64)
-    expected = trajectory.value.astype(np.float64) + hint * (units_share + production_share - 1.0)
+    expected = trajectory.value.astype(np.float64) + hint * (units_share + production_share - 2 / players)
 
     # How much better things looked at the next decision than at this one.
     # For the last decision, "next" is the actual result.
@@ -445,7 +478,7 @@ def judged_decisions(
     for record in records:
         for trajectory in record.trajectories:
             if len(trajectory):
-                judged.append((trajectory, *judge_moves(trajectory, record.ticks, settings, hint)))
+                judged.append((trajectory, *judge_moves(trajectory, len(record.matchup.seats), settings, hint)))
 
     # Advantages are rescaled to a common size, so the step size means the
     # same whether the games were close or one-sided.
@@ -577,46 +610,65 @@ def play_evaluation(
     starting_model: PolicyValueModel,
     settings: SelfPlaySettings,
 ) -> Evaluation:
-    """Both seats on the evaluation maps against each scripted AI and the starting model."""
+    """Every seat on the evaluation maps, for every player count of the run, against each
+    scripted AI and the starting model."""
 
     return evaluate_model(
         pool, model, settings.evaluation_maps, (*DEFAULT_OPPONENTS, START), {START: starting_model},
-        settings.min_send_gap, settings.seed,
+        settings.min_send_gap, settings.seed, settings.players,
     )
 
 
 def evaluation_scores(results: Evaluation) -> tuple[dict[str, float], float]:
-    """Score against each opponent as chart data, and the overall score."""
+    """Score against each opponent as chart data, and the overall score. With more than two
+    players, also the score, the share of games reaching the time limit (a sign of passive
+    play) and the median length, per player count."""
 
     scores = {
         f"score/vs {opponent}": results.summary(opponent=opponent).score
         for opponent in (*DEFAULT_OPPONENTS, START)
     }
+    counts = sorted({result.plan.players for result in results.results})
+    if counts != [2]:
+        for count in counts:
+            part = results.summary(players=count)
+            scores[f"score/with {count} players"] = part.score
+            scores[f"time limit reached/{count} players, evaluation"] = 1 - part.decided
+            scores[f"game length/{count} players, evaluation median seconds"] = part.median_seconds
     return scores, results.summary().score
 
 
 def describe_scores(scores: dict[str, float]) -> str:
     return "score " + " ".join(
-        f"{name.removeprefix('score/vs ').removesuffix('_ai')} {score:.0%}" for name, score in scores.items()
+        f"{name.removeprefix('score/').removeprefix('vs ').removesuffix('_ai')} {score:.0%}"
+        for name, score in scores.items()
+        if name.startswith("score/")
     )
 
 
 def game_statistics(records: list[GameRecord]) -> dict[str, float]:
+    def is_mirror(record: GameRecord) -> bool:
+        return all(seat.player == SELF for seat in record.matchup.seats)
+
     metrics = {}
-    mirror = [record for record in records if record.matchup.red.player == record.matchup.blue.player]
+    mirror = [record for record in records if is_mirror(record)]
     if mirror:
         metrics["decided games/in self-play"] = sum(record.winner is not None for record in mirror) / len(mirror)
         metrics["game length/self-play, seconds"] = sum(record.ticks for record in mirror) / len(mirror) * 0.1
 
     against: dict[str, list[bool]] = {}
     for record in records:
-        if record.matchup.red.player == record.matchup.blue.player:
+        if is_mirror(record):
             continue
-        network_is_red = record.matchup.red.player == SELF
-        opponent = record.matchup.blue.player if network_is_red else record.matchup.red.player
-        against.setdefault(opponent, []).append(record.winner == (RED if network_is_red else BLUE))
+        network = next(player for player, seat in zip(PLAYERS, record.matchup.seats) if seat.player == SELF)
+        opponent = next(seat.player for seat in record.matchup.seats if seat.player != SELF)
+        against.setdefault(opponent, []).append(record.winner == network)
     for opponent, wins in against.items():
         metrics[f"training wins/vs {opponent}"] = sum(wins) / len(wins)
+
+    for count in sorted({len(record.matchup.seats) for record in records}):
+        games = [record for record in records if len(record.matchup.seats) == count]
+        metrics[f"time limit reached/{count} players"] = sum(record.timed_out for record in games) / len(games)
     return metrics
 
 

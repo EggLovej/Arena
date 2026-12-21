@@ -115,7 +115,7 @@ def compare(
     for first, second in pairings:
         for definition in maps:
             one, other = (Seat(player, min_send_gap=gaps.get(player, 0)) for player in (first, second))
-            matchups += [Matchup(definition, one, other), Matchup(definition, other, one)]
+            matchups += [Matchup(definition, (one, other)), Matchup(definition, (other, one))]
             owners += [(first, second, RED), (first, second, BLUE)]
     print(f"Playing {len(matchups):,} games for {len(checkpoints)} checkpoints", flush=True)
     if gaps:

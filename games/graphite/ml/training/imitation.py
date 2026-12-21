@@ -40,9 +40,6 @@ from ml.training.dataset import DecisionSet
 from ml.training.runlog import RunLog
 
 
-OUTCOME_VALUE = {"win": 1.0, "draw": 0.0, "loss": -1.0}
-
-
 @dataclass(frozen=True)
 class ImitationSettings:
     # ---- Teacher games ---------------------------------------------------------
@@ -203,7 +200,7 @@ def teacher_matchups(teacher: str, opponents: tuple[str, ...], games: int, rng: 
         other = Seat(opponent, record=opponent == teacher)
         # Training maps come from below the seeds that are reserved for evaluation.
         definition = generate_map(int(rng.integers(FIRST_EVALUATION_SEED))).definition
-        matchups.append(Matchup(definition, recorded, other) if number % 2 == 0 else Matchup(definition, other, recorded))
+        matchups.append(Matchup(definition, (recorded, other) if number % 2 == 0 else (other, recorded)))
     return matchups
 
 
@@ -242,7 +239,7 @@ def split_decisions(
     for number, trajectories in enumerate(games):
         held_out = number in held_out_games
         for trajectory in trajectories:
-            outcome = np.full(len(trajectory), OUTCOME_VALUE[trajectory.outcome], dtype=np.float32)
+            outcome = np.full(len(trajectory), trajectory.result, dtype=np.float32)
             (validation if held_out else training).add(trajectory, {"outcome": outcome}, decisions_per_game, rng)
     return training, validation
 

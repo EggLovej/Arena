@@ -5,7 +5,7 @@ import numpy as np
 import torch
 
 from game import Game
-from game_types import BLUE, RED, SendAction
+from game_types import BLUE, GREEN, RED, SendAction
 from loading import load_ai
 
 from ml.encoding.action_encoder import SendChoice, decode_action, encode_action, legal_actions, option_units
@@ -40,7 +40,7 @@ def tearDownModule():
 
 def matchups(red, blue, seeds=range(4), record=True):
     return [
-        Matchup(generate_map(seed).definition, Seat(red, record), Seat(blue, record))
+        Matchup(generate_map(seed).definition, (Seat(red, record), Seat(blue, record)))
         for seed in seeds
     ]
 
@@ -156,7 +156,7 @@ class RolloutTests(unittest.TestCase):
     def test_an_ai_with_memory_plays_each_game_as_if_alone(self):
         # The same map and seat twice at once, against different opponents.
         definition = generate_map(2).definition
-        pairings = [Matchup(definition, Seat("atlas_clean_ai"), Seat(opponent)) for opponent in ("strategic_ai", "aggressive_ai")]
+        pairings = [Matchup(definition, (Seat("atlas_clean_ai"), Seat(opponent))) for opponent in ("strategic_ai", "aggressive_ai")]
         together = play_games(pairings, max_seconds=4)
         for matchup, record in zip(pairings, together):
             alone = play_games([matchup], max_seconds=4)[0]
@@ -243,20 +243,32 @@ class RolloutTests(unittest.TestCase):
                 checked += len(route)
         self.assertGreater(checked, 300)
 
-    def test_outcomes_agree_between_the_two_seats(self):
-        pairs = {"win": "loss", "loss": "win", "draw": "draw"}
+    def test_results_agree_between_the_two_seats(self):
         for record in self.self_play + self.mixed:
             red, blue = sorted(record.trajectories, key=lambda trajectory: trajectory.seat)
             self.assertEqual((red.seat, blue.seat), (RED, BLUE))
-            self.assertEqual(blue.outcome, pairs[red.outcome])
-            expected = "draw" if record.winner is None else "win" if record.winner == RED else "loss"
-            self.assertEqual(red.outcome, expected)
+            self.assertEqual(record.results, {RED: red.result, BLUE: -red.result})
+            self.assertEqual(red.result, 0.0 if record.winner is None else 1.0 if record.winner == RED else -1.0)
+            self.assertEqual((red.end_tick, blue.end_tick), (record.ticks, record.ticks))
 
     def test_time_limit_ends_the_game_as_a_draw(self):
         records = play_games(matchups("net", "net", seeds=[0]), self.models, seed=1, max_seconds=2)
         self.assertEqual(records[0].ticks, 20)
         self.assertIsNone(records[0].winner)
-        self.assertEqual({trajectory.outcome for trajectory in records[0].trajectories}, {"draw"})
+        self.assertTrue(records[0].timed_out)
+        self.assertEqual({trajectory.result for trajectory in records[0].trajectories}, {0.0})
+
+    def test_more_players_are_placed_by_when_they_went_out(self):
+        # Four scripted players; on this map Red wins after ticks 572 (Blue out), 737 (Green out)
+        # and 1053 (the fourth player out, on the last tick). ``max_seconds`` is the limit only
+        # for maps without one of their own.
+        lineup = tuple(Seat(ai, record=True) for ai in ("strategic_ai", "aggressive_ai", "careful_ai", "strategic_ai"))
+        record = play_games([Matchup(generate_map(0, players=4).definition, lineup)], max_seconds=1)[0]
+        self.assertEqual((record.winner, record.ticks, record.timed_out), (RED, 1053, False))
+        self.assertEqual(record.results, {RED: 1.0, 3: 1 - 2 / 3, GREEN: 1 - 4 / 3, BLUE: -1.0})
+        ends = {trajectory.seat: trajectory.end_tick for trajectory in record.trajectories}
+        self.assertEqual(ends, {RED: 1053, BLUE: 572, GREEN: 737, 3: 1053})
+        self.assertEqual(replay(record).winner(), RED)
 
     def test_the_same_seed_or_greedy_play_gives_the_same_games(self):
         def play(**settings):
@@ -287,8 +299,8 @@ class RolloutTests(unittest.TestCase):
 
     def test_a_send_gap_spaces_out_that_seats_sends_only(self):
         played = [
-            Matchup(generate_map(0).definition, Seat("net", True, min_send_gap=10), Seat("net", True)),
-            Matchup(generate_map(1).definition, Seat("strategic_ai", True, min_send_gap=5), Seat("net", True)),
+            Matchup(generate_map(0).definition, (Seat("net", True, min_send_gap=10), Seat("net", True))),
+            Matchup(generate_map(1).definition, (Seat("strategic_ai", True, min_send_gap=5), Seat("net", True))),
         ]
         records = play_games(played, self.models, seed=1, max_seconds=30)
         for record, gap in zip(records, (10, 5)):
@@ -303,7 +315,7 @@ class RolloutTests(unittest.TestCase):
             self.assertEqual(replay(record).winner(), record.winner)
 
     def test_unrecorded_seats_leave_no_trajectory(self):
-        played = [Matchup(generate_map(0).definition, Seat("net", record=True), Seat("strategic_ai"))]
+        played = [Matchup(generate_map(0).definition, (Seat("net", record=True), Seat("strategic_ai")))]
         record = play_games(played, self.models, seed=1, max_seconds=15)[0]
         self.assertEqual([trajectory.seat for trajectory in record.trajectories], [RED])
         self.assertEqual(count_decisions([record]), len(record.trajectories[0]))
