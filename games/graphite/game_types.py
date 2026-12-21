@@ -7,7 +7,9 @@ RED = -1
 NEUTRAL = 0
 BLUE = 1
 GREEN = 2
-PLAYERS = (RED, BLUE, GREEN)
+# Every player a map can seat, in seat order: up to 32. Red, Blue and Green keep the ids
+# the maps and replays already use; the fourth to the thirty-second player are 3 to 31.
+PLAYERS = (RED, BLUE, GREEN, *range(3, 32))
 
 
 @dataclass(frozen=True)

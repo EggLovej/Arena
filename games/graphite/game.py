@@ -178,7 +178,7 @@ class Game:
 
     def _produce_units(self) -> None:
         for base in self.bases.values():
-            if base.owner in PLAYERS:
+            if base.owner != NEUTRAL:
                 base.units += base.production_rate * self.seconds_per_tick
 
     def _move_fleets(self) -> dict[str, list[Fleet]]:
@@ -219,7 +219,7 @@ class Game:
     def living_players(self) -> tuple[int, ...]:
         living = set()
         for base in self.bases.values():
-            if base.owner in PLAYERS:
+            if base.owner != NEUTRAL:
                 living.add(base.owner)
         for fleet in self.fleets:
             if fleet.units > 0:
