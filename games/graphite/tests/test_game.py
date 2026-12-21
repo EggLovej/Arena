@@ -8,6 +8,7 @@ from game_types import (
     BLUE,
     GREEN,
     NEUTRAL,
+    PLAYERS,
     RED,
     BaseDefinition,
     EdgeDefinition,
@@ -102,17 +103,34 @@ class GameTests(unittest.TestCase):
         valid = small_map()
         left, *others = valid.bases
         for problem, invalid in (
-            ("invalid owner", replace(valid, bases=(replace(left, owner=7), *others))),
+            ("invalid owner", replace(valid, bases=(replace(left, owner=32), *others))),
             ("outside the map", replace(valid, bases=(replace(left, x=-1), *others))),
             ("negative", replace(valid, bases=(replace(left, units=-1), *others))),
             ("unknown base", replace(valid, edges=(*valid.edges, EdgeDefinition("left", "nowhere", 1)))),
             ("Duplicate edge", replace(valid, edges=(*valid.edges, EdgeDefinition("middle", "left", 2)))),
             ("travel times must be positive", replace(valid, edges=(EdgeDefinition("left", "middle", 0), valid.edges[1]))),
             ("Red and Blue", replace(valid, bases=(replace(left, owner=NEUTRAL), *others))),
+            ("every player before its last", replace(valid, bases=(left, others[0], replace(others[1], owner=GREEN)))),
             ("connected", replace(valid, edges=valid.edges[:1])),
         ):
             with self.subTest(problem), self.assertRaisesRegex(ValueError, problem):
                 validate_map(invalid)
+
+    def test_thirty_two_players_play_until_the_last_one_standing_wins(self):
+        # A hub owned by Red, joined to one base of every other player; Red takes them one a tick.
+        others = PLAYERS[1:]
+        bases = [BaseDefinition("hub", RED, 100, 0, 50, 50)]
+        bases += [BaseDefinition(f"p{player}", player, 1, 0, 3 * index, 0) for index, player in enumerate(others)]
+        definition = MapDefinition("crowd", 100, 100, tuple(bases), tuple(EdgeDefinition("hub", f"p{player}", 1) for player in others))
+        game = Game(definition, seconds_per_tick=1)
+        self.assertEqual((game.players, game.view_for(others[-1]).player_id), (PLAYERS, others[-1]))
+        strategic = load_ai("strategic_ai")
+        self.assertEqual(game.step({player: strategic(game.view_for(player)) for player in game.players}), {})
+        for player in others:
+            self.assertFalse(game.is_finished())
+            self.assertEqual(game.step({RED: SendAction("hub", f"p{player}", 2)}), {})
+        game.step({})
+        self.assertEqual((game.winner(), game.living_players()), (RED, (RED,)))
 
     def test_symmetric_maps_give_both_players_identical_positions(self):
         # Nomads and Tectonic Archipelago are mirrored left-right; Salt & Pepper and

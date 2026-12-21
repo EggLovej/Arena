@@ -7,10 +7,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from game_types import (
-    BLUE,
     NEUTRAL,
     PLAYERS,
-    RED,
     BaseDefinition,
     EdgeDefinition,
     GameView,
@@ -82,9 +80,11 @@ def validate_map(map_definition: MapDefinition) -> None:
         if not 0 <= base.y <= map_definition.height:
             raise ValueError(f"Base '{base.id}' is outside the map height")
 
+    # Seats are taken in order, so a map's players are always the first few of PLAYERS.
     starting_owners = {base.owner for base in map_definition.bases}
-    if RED not in starting_owners or BLUE not in starting_owners:
-        raise ValueError("A map must contain starting bases for Red and Blue")
+    players = tuple(player for player in PLAYERS if player in starting_owners)
+    if len(players) < 2 or players != PLAYERS[: len(players)]:
+        raise ValueError("A map must contain starting bases for Red and Blue, and for every player before its last one")
 
     known_ids = set(base_ids)
     edge_keys = set()

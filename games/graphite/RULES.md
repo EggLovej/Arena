@@ -35,4 +35,5 @@ never matters.
 
 A bot sees the whole board: every base, route and fleet, its own seat and the
 time. It never sees map names, so it has to read the graph rather than
-recognise a map. Two-player maps seat Red and Blue; three-player maps add Green.
+recognise a map. Two-player maps seat Red and Blue; three-player maps add Green. The rules
+seat up to 32 players; the fourth and later have no colour of their own yet.

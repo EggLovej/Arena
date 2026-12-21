@@ -132,6 +132,9 @@ Maps are checked when loaded: owners, coordinates, non-negative values, edge
 endpoints, duplicate edges, positive travel times, required starting players,
 and graph connectivity must all be valid. Owners use `RED`, `BLUE`, and
 optionally `GREEN` from `game_types.py`; maps without Green remain two-player.
+The rules take up to 32 players (`PLAYERS`, seated in order, so a map with a
+fourth player also has Green), but the game window, the Arena and the website
+show at most three.
 
 Two optional fields: `tagline`, a few words on the map's character, and
 `time_limit`, the seconds of game time before a match is a draw when the map
