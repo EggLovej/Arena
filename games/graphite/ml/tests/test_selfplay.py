@@ -1,3 +1,4 @@
+import copy
 import tempfile
 import unittest
 from dataclasses import replace
@@ -403,6 +404,19 @@ class BrokenNumbersTests(unittest.TestCase):
     def test_a_healthy_round_reports_no_problems(self):
         learned = update(self.model, torch.optim.Adam(self.model.parameters(), lr=1e-4), self.decisions, self.settings, self.rng, "cpu")
         self.assertNotIn("learning problems/batches skipped", learned)
+
+    def test_learning_a_batch_in_parts_changes_nothing(self):
+        def learn(part_pairs):
+            model = copy.deepcopy(self.model)
+            with mock.patch("ml.training.dataset.PART_PAIRS", part_pairs):
+                optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+                learned = update(model, optimizer, self.decisions, self.settings, np.random.default_rng(0), "cpu")
+            return torch.nn.utils.parameters_to_vector(model.parameters()), learned
+
+        (whole, one), (parts, other) = learn(10**9), learn(5000)
+        torch.testing.assert_close(parts, whole, rtol=0, atol=1e-5)
+        for name, value in one.items():
+            self.assertAlmostEqual(other[name], value, places=4, msg=name)
 
 
 class BehaviourTests(unittest.TestCase):
