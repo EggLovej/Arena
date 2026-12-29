@@ -535,46 +535,54 @@ def update(
     for _ in range(settings.passes):
         change = clipped = route_undecided = amount_undecided = seen = 0.0
         for batch in decisions.batches(settings.batch_size, rng, device, equal_size=True):
-            output = model(batch.inputs)
-            new_log_probability = log_probability(output, batch.route, batch.amount)
-            # How much more (above 0) or less (below 0) likely each move is now
-            # than when it was played, as a logarithm, and as a plain ratio.
-            shift = new_log_probability - batch.targets["log_probability"]
-            ratio = torch.exp(shift)
-            advantage = batch.targets["advantage"]
-
-            value_loss = mse_loss(output.value, batch.targets["value_target"])
-            route_spread, amount_spread = (part.mean() for part in entropy_parts(output))
-            spread = route_spread + amount_spread
-            if learn_moves:
-                # The heart of PPO: gains from pushing a move's probability beyond
-                # the clip range are ignored, so no single round can overdo it.
-                limited = torch.clamp(ratio, 1 - settings.clip, 1 + settings.clip)
-                move_loss = -torch.min(ratio * advantage, limited * advantage).mean()
-                loss = move_loss + settings.value_weight * value_loss - entropy_weight * spread
-            else:
-                # Only the value output should learn. Any shift in the moves is
-                # penalised, because correcting the value would otherwise drag
-                # the moves along through the parts of the network they share.
-                loss = settings.value_weight * value_loss + settings.hold_weight * (shift**2).mean()
             optimizer.zero_grad()
-            if not torch.isfinite(loss):
-                skipped += 1
-                continue
-            loss.backward()
-            if not torch.isfinite(torch.nn.utils.clip_grad_norm_(model.parameters(), settings.max_gradient)):
+            # This batch's contributions to the five sums above, in the same order.
+            measured = np.zeros(5)
+            for part in batch.parts():
+                output = model(part.inputs)
+                new_log_probability = log_probability(output, part.route, part.amount)
+                # How much more (above 0) or less (below 0) likely each move is now
+                # than when it was played, as a logarithm, and as a plain ratio.
+                shift = new_log_probability - part.targets["log_probability"]
+                ratio = torch.exp(shift)
+                advantage = part.targets["advantage"]
+
+                value_loss = mse_loss(output.value, part.targets["value_target"])
+                route_spread, amount_spread = (entropy.mean() for entropy in entropy_parts(output))
+                spread = route_spread + amount_spread
+                if learn_moves:
+                    # The heart of PPO: gains from pushing a move's probability beyond
+                    # the clip range are ignored, so no single round can overdo it.
+                    limited = torch.clamp(ratio, 1 - settings.clip, 1 + settings.clip)
+                    move_loss = -torch.min(ratio * advantage, limited * advantage).mean()
+                    loss = move_loss + settings.value_weight * value_loss - entropy_weight * spread
+                else:
+                    # Only the value output should learn. Any shift in the moves is
+                    # penalised, because correcting the value would otherwise drag
+                    # the moves along through the parts of the network they share.
+                    loss = settings.value_weight * value_loss + settings.hold_weight * (shift**2).mean()
+                if not torch.isfinite(loss):
+                    break
+                # Weighted by size, the parts' gradients add up to the whole batch's.
+                (loss * (len(part) / len(batch))).backward()
+                with torch.no_grad():
+                    far = ((ratio - 1).abs() > settings.clip).float().mean()
+                    measured += len(part) * np.array(
+                        [-shift.mean().item(), far.item(), route_spread.item(), amount_spread.item(), 1.0]
+                    )
+            # Maps of many sizes need buffers of many sizes: without this, the GPU's cache
+            # of them outgrows the machine within a single round.
+            release_cached_memory(device)
+            if not torch.isfinite(loss) or not torch.isfinite(
+                torch.nn.utils.clip_grad_norm_(model.parameters(), settings.max_gradient)
+            ):
                 optimizer.zero_grad()
                 skipped += 1
                 continue
             optimizer.step()
-
-            count = len(batch)
-            with torch.no_grad():
-                change += -shift.mean().item() * count
-                clipped += ((ratio - 1).abs() > settings.clip).float().mean().item() * count
-            route_undecided += route_spread.item() * count
-            amount_undecided += amount_spread.item() * count
-            seen += count
+            change, clipped, route_undecided, amount_undecided, seen = (
+                np.array([change, clipped, route_undecided, amount_undecided, seen]) + measured
+            ).tolist()
 
             # Checked after every batch, not only at the end of a pass: a
             # confident policy can move a long way within a single pass.

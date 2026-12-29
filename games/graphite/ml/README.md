@@ -65,7 +65,7 @@ these inputs at zero weight, so it plays exactly as before until training moves 
 .venv/bin/python -m ml checkpoint widen checkpoints/beast_ai.pt ml/runs/apex_v3.pt --set feature_set=v3 same_owner=yes
 .venv/bin/python -m ml train selfplay --run ffa --init ml/runs/apex_v3.pt --players 2 3 4 \
     --opponents self strategic_ai "starting model" "earlier model" \
-    --value-only-rounds 15 --material-hint 0 --entropy-weight 0.001
+    --value-only-rounds 15 --learning-rate 0.00003 --hold-weight 3 --material-hint 0 --entropy-weight 0.001
 ```
 
 The opponents other than `self` take every seat but the network's, so copies of the network

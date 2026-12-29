@@ -16,8 +16,9 @@ send's amount is the units it sent, and each batch carries the most and the
 needed of every route, which that network reads.
 """
 
+import math
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 import numpy as np
 import torch
@@ -26,6 +27,9 @@ from ml.encoding.action_encoder import AMOUNT_OPTIONS, option_units
 from ml.models import ModelInput
 from ml.play.rollout import WAIT, Trajectory, spread_routes
 
+
+# The most pairs of bases learned from at once: 1,024 decisions on the largest 1v1 map, 29 bases.
+PART_PAIRS = 1024 * 29**2
 
 @dataclass
 class Batch:
@@ -39,6 +43,31 @@ class Batch:
 
     def __len__(self) -> int:
         return len(self.route)
+
+    def parts(self) -> list["Batch"]:
+        """This batch in pieces small enough to learn from one at a time, adding up their gradients.
+
+        Learning takes memory for every pair of bases, so a batch from the largest maps for four
+        players needs about three times that of the largest 1v1 maps, which stay in one piece.
+        """
+
+        bases = self.inputs.base_mask.shape[1]
+        size = math.ceil(len(self) / math.ceil(len(self) * bases**2 / PART_PAIRS))
+        if size == len(self):
+            return [self]
+        return [self._part(slice(start, start + size)) for start in range(0, len(self), size)]
+
+    def _part(self, rows: slice) -> "Batch":
+        def cut(value):
+            return None if value is None else value[rows]
+
+        return Batch(
+            inputs=ModelInput(*(cut(getattr(self.inputs, field.name)) for field in fields(ModelInput))),
+            route=self.route[rows],
+            amount=self.amount[rows],
+            targets={name: values[rows] for name, values in self.targets.items()},
+            option_units=cut(self.option_units),
+        )
 
 
 @dataclass
