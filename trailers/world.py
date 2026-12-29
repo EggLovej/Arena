@@ -205,9 +205,18 @@ def brain_shape(path=None):
             co[i]=c*s*(1-.22*max(0,-c[2]))
         np.savez(path,co=co.astype(np.float32),ridge=rg.astype(np.float32),f=f.reshape(-1,3));bpy.data.objects.remove(o)
     d=np.load(path);return d['co'],d['ridge'],d['f']
+def lightning(way,r,rng,jag=1.0,forks=2):
+    """A jagged bolt through the points `way`, with side forks, as paths for tubes(); r is its half width."""
+    P=[]
+    for a,b in zip(way,way[1:]):
+        a,b=np.asarray(a,float),np.asarray(b,float);L=np.linalg.norm(b-a);x=np.linspace(0,1,19)[:,None];w=np.cumsum(rng.normal(0,.05*L*jag,(19,3)),0)/2;w-=w[:1];q=a+(b-a)*x+w-x*w[-1:];P.append((q,r))
+        for i in rng.integers(3,15,forks): y=np.linspace(0,1,9)[:,None];d=(b-a)*rng.uniform(.15,.4)+rng.normal(0,.13*L,3);w=np.cumsum(rng.normal(0,.03*L*jag,(9,3)),0)/2;P.append((q[i]+d*y+w-w[:1],r*.55*(1-y[:,0])+.02*r))
+    return P
 class Instinct:
     """The storm in the shape of a mind, 150 m wide, hanging at `centre`. animate(t) breathes, walks lightning from thought to
-    thought and sways the tendrils; power scales all its light. reach: list of ground points (x, y) tendrils must touch."""
+    thought and sways the tendrils; power scales all its light. reach: list of ground points (x, y) tendrils must touch;
+    with a third number, the tendril comes down on its point from about that height. T[k] may hold 'lift', how far tendril k's tip is
+    above the ground, and 'fine', which scales its thickness for close views."""
     def __init__(s,centre=(166,350,96),seed=7,tendrils=58,reach=()):
         s.c=np.array(centre,float);s.rng=np.random.default_rng(seed);r=s.rng;co,ridge,f=brain_shape();s.power=1
         s.shell=mat('shell',(.002,.006,.022),.75,Specular_IOR_Level=.08);q=Nodes(s.shell);cre=q.ramp(q.add('Attribute',attribute_name='ridge').outputs['Fac'],0,.10,1,0);face=q.add('LayerWeight',Blend=.35).outputs['Facing']
@@ -220,13 +229,17 @@ class Instinct:
         for i,p in enumerate(s.surf):
             for j in np.argsort(np.linalg.norm(s.surf-p,axis=1))[1:4]:
                 if j>i or r.random()<.3: t=np.linspace(0,1,9)[:,None];P.append(((p*(1-t)+s.surf[j]*t)*(1+.10*np.sin(np.pi*t)),.42))
+        s.net=[q for q,_ in P]
         for name,(v,f),m in(('net',tubes(P,6),s.tend),('nodes',balls(s.surf,r.uniform(.9,2.6,len(s.surf))),s.node)): o=link(bpy.data.objects.new(name,mesh(name,v,f,[m],smooth=True)));o.parent=s.root
         s.bolt=link(bpy.data.objects.new('bolt',bpy.data.meshes.new('bolt')));s.legs=link(bpy.data.objects.new('tendrils',bpy.data.meshes.new('tendrils')));s.beads=link(bpy.data.objects.new('beads',bpy.data.meshes.new('beads')));s.bolt.parent=s.root
         s.T=[]
         for k in range(tendrils+len(reach)):
             a=r.uniform(0,2*math.pi);R=math.sqrt(r.uniform(.02,.62));p=np.array([BRAIN[0]*R*math.cos(a),BRAIN[1]*R*math.sin(a),-BRAIN[2]*.6]);e=np.array([.55*p[0]+r.uniform(-88,104),r.uniform(-185,60)])
-            if k>=tendrils: e=np.array(reach[k-tendrils])-s.c[:2]
-            s.T.append(dict(p=p,e=e,mid=np.array([r.normal(0,10),r.normal(0,12),r.uniform(4,30)]),f=r.uniform(5,13,3),q=r.uniform(0,6.3,3),r=r.uniform(.7,2.5),beads=r.uniform(.1,.95,3),v=r.uniform(.25,.8)))
+            mid=np.array([r.normal(0,10),r.normal(0,12),r.uniform(4,30)])
+            if k>=tendrils:
+                x,y,*h=reach[k-tendrils];e=np.array([x,y])-s.c[:2]
+                if h: mid=np.array([*(e-p[:2])*.85,h[0]])
+            s.T.append(dict(p=p,e=e,mid=mid,f=r.uniform(5,13,3),q=r.uniform(0,6.3,3),r=r.uniform(.7,2.5),beads=r.uniform(.1,.95,3),v=r.uniform(.25,.8)))
         s.animate(0)
     def animate(s,t,flash=0):
         """flash (0 to 1) adds light for a moment."""
@@ -240,10 +253,10 @@ class Instinct:
         v,f=tubes(P or [(np.zeros((3,3))+[[0,0,0],[0,0,.1],[0,0,.2]],.01)],6);bv,bf=balls(B or [(0,0,0)],[1.7]*max(1,len(B)));swap(s.bolt,mesh('bolt',np.concatenate([v,bv]),np.concatenate([f,bf+len(v)]),[s.hot],smooth=True))
         P=[];B=[];R=[];x=np.linspace(0,1,64)[:,None];w=4*x*(1-x);base=np.array(s.root.location)
         for T in s.T:
-            a=T['p']+base;e=np.array([*(T['e']+base[:2]),0]);m=np.array([a[0]+T['mid'][0],a[1]+T['mid'][1],T['mid'][2]]);q=(1-x)**2*a+2*x*(1-x)*m+x*x*e
+            a=T['p']+base;e=np.array([*(T['e']+base[:2]),T.get('lift',0)]);m=np.array([a[0]+T['mid'][0],a[1]+T['mid'][1],T['mid'][2]]);q=(1-x)**2*a+2*x*(1-x)*m+x*x*e
             for ax,am in enumerate((7.5,6,3.2)): q[:,ax]+=(w*am*np.sin(x*T['f'][ax]+T['q'][ax]+t*(.5+.1*ax)))[:,0]
-            q[:,2]=np.maximum(q[:,2],.1);P.append((q,T['r']+(.12-T['r'])*x[:,0]));B.append(q[-1]+[0,0,.6]);R.append(.7)
-            for b in T['beads']: B.append(q[int(((b+t*T['v'])%1)*63)]);R.append(.5+.8*b)   # sparks running down to the ground
+            q[:,2]=np.maximum(q[:,2],.1);k=T.get('fine',1);P.append((q,(T['r']+(.12-T['r'])*x[:,0])*k));B.append(q[-1]+[0,0,.6*k]);R.append(.7*k)
+            for b in T['beads']: B.append(q[int(((b+t*T['v'])%1)*63)]);R.append((.5+.8*b)*k)   # sparks running down to the ground
         swap(s.legs,mesh('tendrils',*tubes(P,8),[s.tend],smooth=True));swap(s.beads,mesh('beads',*balls(B,R,10,6),[s.node],smooth=True))
 
 # --- the light of the wide shots: a white gap in the clouds behind the pencil, blue from the storm, red from under Apex

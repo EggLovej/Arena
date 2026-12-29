@@ -2,7 +2,8 @@
 
 A shot is a module with DUR (seconds) and build(scene), which sets the scene up and returns frame(t):
 frame puts everything where it is t seconds into the shot and returns settings for grade.py. A shot may set
-BLUR = True (motion blur of whatever moves as a rigid object, camera included) and SIZE, FORMAT or VIEW.
+BLUR = True (motion blur of whatever moves as a rigid object, camera included), CUTS (times of its hard cuts, which
+the blur must not reach across) and SIZE, FORMAT or VIEW.
 Frames already on disk are skipped, so a stopped render carries on where it was."""
 import argparse,importlib,json,os,sys,time
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
@@ -26,7 +27,8 @@ def setup(shot):
 def blur(sc,frame,t):
     """Keys every rigid object that moves around t, so Cycles can blur it."""
     pos=lambda:{o:o.matrix_basis.copy() for o in sc.objects}
-    frame(t-1/FPS);A=pos();frame(t+1/FPS);B=pos();r=frame(t);moved=[]
+    cuts=getattr(shot,'CUTS',());first=max((c for c in cuts if c<=t),default=-9);last=min((c for c in cuts if c>t),default=1e9)-1e-4
+    frame(max(t-1/FPS,first));A=pos();frame(min(t+1/FPS,last));B=pos();r=frame(t);moved=[]
     bpy.context.preferences.edit.keyframe_new_interpolation_type='LINEAR'
     for o,m in A.items():
         if o in B and any(abs(m[i][j]-B[o][i][j])>1e-6 for i in range(3) for j in range(4)):
