@@ -11,4 +11,4 @@ for shot in a.shots:
         if count(shot,'.exr','.raw.png')<n: r=subprocess.run([sys.executable,'-W','ignore','run.py',shot,'--width',w,'--samples',s,'--out',a.out],cwd=HERE,capture_output=True,text=True)
     k=count(shot,'.exr','.raw.png');print(time.strftime('%H:%M'),shot,f'{k} of {n} frames, {(time.time()-t)/n:.1f} s each',flush=True)
     if k<n: print(r.stdout[-300:],r.stderr[-900:],flush=True)
-    if not a.no_grade: subprocess.run([sys.executable,'-W','ignore','grade.py' if shot[:2]=='t2' else 'desk_grade.py',f'{a.out}/{shot}','--jobs','3'],cwd=HERE)
+    if not a.no_grade: subprocess.run([sys.executable,'-W','ignore','grade.py' if shot[:2]=='t2' else 'desk_grade.py',f'{a.out}/{shot}','--jobs','3',*(['--width',w] if shot[:2]=='t2' else [])],cwd=HERE)

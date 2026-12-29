@@ -118,13 +118,13 @@ class Desk:
         s.key.rotation_euler=(Vector(P(x,y))-s.key.location).to_track_quat('-Z','Y').to_euler();s.key.data.spot_size=spread;s.key.data.spot_blend=blend
     def lamp(s,level,room=1):
         """level 0 (off) to 1 (on): brightness, redder while the filament is cool; room is the strength of the faint blue light of the room."""
-        c=min(1,max(0,level))**.6;s.key.data.energy=s.power*max(0,level);s.key.data.color=[a+(b-a)*c for a,b in zip((1,.36,.08),WARM)];set_glow(s.bulb,26*max(0,level),[a+(b-a)*c for a,b in zip((1,.25,.04),(1,.72,.42))]);set_glow(s.mote,2.2*max(0,level),(1,.82,.58))
+        c=min(1,max(0,level))**.6;s.key.data.energy=s.power*max(0,level);s.key.data.color=[a+(b-a)*c for a,b in zip((1,.36,.08),WARM)];set_glow(s.bulb,26*max(0,level),[a+(b-a)*c for a,b in zip((1,.25,.04),(1,.72,.42))]);set_glow(s.mote,.8*max(0,level),(1,.82,.58))
         s.sky.data.energy=260*room;sky_light((.05,.07,.12),.45*room)
     def dust(s,t,centre,size,count=90,radius=.006):
         """Motes drifting through a box of the scene (centre and size in Blender units); call it in every frame. Near the camera they blur into discs."""
         if not s.motes:
             r=np.random.default_rng(12)
-            for i in range(3): o=obj('motes',*balls(r.uniform(-.5,.5,(count//3,3))*size,radius*r.uniform(.4,1.3,count//3)**1.5,14,8),[s.mote],smooth=True);o.visible_shadow=False;s.motes.append(o)
+            for i in range(3): o=obj('motes',*balls(r.uniform(-.5,.5,(count//3,3))*size,.6*radius*r.uniform(.4,1.3,count//3)**1.5,14,8),[s.mote],smooth=True);o.visible_shadow=False;s.motes.append(o)
         for i,o in enumerate(s.motes): o.location=Vector(centre)+Vector([.10*math.sin(t*(.21+.06*i)+i*2+j) for j in range(3)])+Vector((.03*t*(i-1),.02*t,-.018*t*(i+1)));o.rotation_euler=(.03*t*(i-1),.02*t,.045*t*(1-i))
 
 def table():
