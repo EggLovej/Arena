@@ -64,5 +64,5 @@ def build(sc):
             if 0<g<3: q=RF*(1.05+1.1*u*(1-math.exp(-2.2*g)));puffs.append([float(at[b][0]+q*math.cos(a)),float(at[b][1]+q*math.sin(a)),float(10+34*w*(1-math.exp(-1.8*g))),24+30*(1-math.exp(-1.6*g)),.040*math.exp(-1.5*g),.13,.13,.132])
         for i in range(12): puffs.append([-1500+270*i+12*t,700+260*math.sin(3*i),20,150,.0022,.5,.495,.48])   # mist beyond the board
         for a in np.radians(np.arange(-60,140,13)): puffs.append([float(9000*math.sin(a)),float(9000*math.cos(a)),60,1000,.0008,.50,.495,.48])   # haze where the page meets the sky
-        return dict(puffs=puffs,exposure=1.12,sky=dict(base=.05,clouds=.8,low=.2,gap=[keys(t,(2.6,84),(5,8)),18,.62],tints=[]),fog=dict(start=500,density=1/3200,ceiling=700,low=1.2,gap=.6,width=26))
+        return dict(puffs=puffs,exposure=1.12,sky=dict(base=.05,clouds=.8,low=.2,gap=[keys(t,(2.6,84),(5,8)),18,.62],tints=[]),fog=dict(start=500,density=1/3200,ceiling=700,low=1.2,gap=.6,width=200))
     return frame
