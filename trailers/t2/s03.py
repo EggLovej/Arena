@@ -34,7 +34,7 @@ def build(sc):
         top.data.energy=keys(t,(0,5e5),(3,8e5),(9,2.2e6));front.data.energy=keys(t,(4.2,1),(8.5,5e5))
         fort.wave(t)
         for f in flags: f.wave(t)
-        look(path(t,(-1,(1.5,-282,2.6)),(3,(1.2,-274,4)),(6.5,(.5,-262,11)),(10,(0,-246,19))),path(t,(-1,(0,0,33)),(3,(0,0,55)),(6.5,(0,0,69)),(10,(0,0,77))),keys(t,(0,28),(9,23.2)))
+        look(path(t,(-1,(1.5,-282,2.6)),(3,(1.2,-274,4)),(6.5,(.5,-262,11)),(10,(0,-246,19))),path(t,(-1,(0,0,33)),(3,(0,0,55)),(6.5,(0,0,76)),(10,(0,0,100))),keys(t,(0,28),(3.4,27),(9.4,46)))
         q=E.copy();q[:,2]=(q[:,2]+(2+36*er)*t)%95;q[:,:2]+=2.2*np.sin(.7*t+ep)+[1.1*t,0];size=np.minimum(er*(1-q[:,2]/110)*(.35+.65*awake),.0011*np.linalg.norm(q-np.array(sc.camera.location),axis=1))   # none may fill the lens
         swap(sparks,mesh('embers',*balls(q,size,6,4),[ember]))
         g=.022+.012*awake;R=lambda k:(g+k*.055*awake,g*.95,g)
