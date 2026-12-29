@@ -57,7 +57,7 @@ def fibres(n=2048):
     """Seamless tangle of paper fibres, 23 pixels to a map unit, mean 0, unit variance."""
     r=np.random.default_rng(8);out=np.zeros((n,n),np.float32)
     for wide,count in((3,900),(2,2600),(1,5200),(1,5200)):
-        a=np.zeros((n,n),np.uint8);s=np.linspace(0,1,14)[:,None]
+        a=np.zeros((n,n),np.uint8)
         for _ in range(count):
             L=r.uniform(50,260);q=r.uniform(0,6.28)+np.cumsum(np.full(14,r.normal(0,.13))+r.normal(0,.05,14));p=r.uniform(0,n,2)+np.cumsum(np.stack([np.cos(q),np.sin(q)],-1),0)*L/14
             for dx in(0,-n):

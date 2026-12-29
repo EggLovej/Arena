@@ -12,7 +12,7 @@ of the approved still is look(P(-50,927,3.33),P(349,423),28.8);focus(d.on(150,47
 import math
 import bpy,numpy as np
 from mathutils import Euler,Matrix,Vector
-from scene import Nodes,Solid,balls,light,link,mat,mesh,obj,set_glow,sky_light,smooth,swap
+from scene import Nodes,Solid,balls,light,link,mat,obj,set_glow,sky_light,smooth
 from desk_ink import FILL,HERE,Match,PAPER,Sheet,rgb
 
 U=.01;STILL_FSTOP=.8
