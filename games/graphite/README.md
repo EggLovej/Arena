@@ -105,7 +105,8 @@ only uses the public `GameView` interface and contains no map-specific names or
 coordinates.
 
 `state` is an immutable, fully observable `GameView`. It contains the acting
-player's ID, the current tick and time, every base, every edge, and every fleet.
+player's ID, the current tick and time, the match's time limit, every base, every
+edge, and every fleet.
 An AI can return one `SendAction` per tick or `None` to wait. It receives
 arbitrary base IDs and is not told the map filename. A robust AI should reason
 from the graph and live state rather than recognizing coordinates or IDs.

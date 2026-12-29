@@ -346,6 +346,11 @@ class StateEncoderTests(unittest.TestCase):
         self.assertAlmostEqual(red["my_units_share"] + blue["my_units_share"], 1.0, places=6)
         self.assertAlmostEqual(red["my_production_share"] + blue["my_production_share"], 1.0, places=6)
         self.assertAlmostEqual(red["time"], blue["time"])
+        # The clock counts towards the map's own time limit: 30 seconds of the usual 180, or of 600.
+        self.assertAlmostEqual(red["time"], 30 / 180)
+        long = replace(generate_map(3).definition, time_limit=600.0)
+        clock = dict(zip(GLOBAL_FEATURES, encode_state(scripted_game(long, 300).view_for(RED)).global_features))["time"]
+        self.assertAlmostEqual(clock, 30 / 600)
         for shares in (red, blue):
             total = (
                 shares["my_production_of_all"]

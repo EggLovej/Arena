@@ -36,7 +36,7 @@ import numpy as np
 import torch
 
 from game import Game
-from game_types import PLAYERS, MapDefinition, SendAction
+from game_types import MATCH_SECONDS, PLAYERS, MapDefinition, SendAction
 
 from ml.encoding.action_encoder import (
     AMOUNT_OPTIONS,
@@ -56,7 +56,7 @@ from ml.encoding.state_encoder import (
     build_layout,
     encode_state,
 )
-from ml.evaluation.evaluate import MATCH_SECONDS, placements
+from ml.evaluation.evaluate import placements
 from ml.map_generator import generate_map
 from ml.models import PolicyValueModel, build_model, name_of
 from ml.play.inference import BufferShape, InferenceServer, LocalInference, RemoteInference, Request

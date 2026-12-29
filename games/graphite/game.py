@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from game_types import (
+    MATCH_SECONDS,
     NEUTRAL,
     PLAYERS,
     BaseView,
@@ -104,6 +105,7 @@ class Game:
             bases=bases,
             edges=edges,
             fleets=fleets,
+            time_limit=self.map_definition.time_limit or MATCH_SECONDS,
         )
 
     def are_connected(self, a: str, b: str) -> bool:

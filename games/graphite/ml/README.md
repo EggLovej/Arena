@@ -54,6 +54,10 @@ at the time limit are ranked by production, so waiting does not pay. The trainer
 then also reports, per player count, the score, the game length and how often the time limit
 was reached (a sign of passive play).
 
+The networks see the clock as a share of the match's time limit, so it reads 1 at the end of a
+short match and a long one alike. (Networks trained before 2026-12-29 saw seconds / 180, the same
+number in a three-minute match.)
+
 The v2 inputs see every enemy as one. Two feature sets add columns for more players (see
 `encoding/state_encoder.py`): `v3_shares` measures the two global shares against the strongest
 single enemy as well, and `v3` adds the owner link (each enemy base carries how its owner compares

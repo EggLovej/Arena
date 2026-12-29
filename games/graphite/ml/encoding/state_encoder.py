@@ -45,7 +45,6 @@ UNITS_REFERENCE = 250.0
 PRODUCTION_REFERENCE = 10.0
 TRAVEL_SECONDS_REFERENCE = 5.0  # one route
 PATH_SECONDS_REFERENCE = 15.0  # a journey over several routes
-MATCH_SECONDS_REFERENCE = 180.0
 # "Arrives soon" is 1.0 for a fleet landing now and fades with this time constant.
 ARRIVAL_FADE_SECONDS = 5.0
 # How long a capture takes to earn back its cost; longer is cut off here.
@@ -121,7 +120,7 @@ GLOBAL_FEATURES = (
     "my_units_share",  # my units out of mine plus the enemy's, fleets included
     "my_production_share",  # my production out of mine plus the enemy's
     "neutral_production_share",  # production still unclaimed, out of all production
-    "time",  # how far into the match we are
+    "time",  # how far into the match we are, as a share of its time limit
     # Everyone's production as a share of all production on the map; with
     # neutral_production_share these add up to 1. Enemies are ranked by
     # production, so the slots mean the same in every match; a missing or
@@ -416,7 +415,7 @@ def encode_state(
             _share(my_units, enemy_units),
             _share(my_production, enemy_production),
             neutral_production * of_all,
-            state.time_seconds / MATCH_SECONDS_REFERENCE,
+            state.time_seconds / state.time_limit,
             my_production * of_all,
             strongest * of_all,
             second * of_all,

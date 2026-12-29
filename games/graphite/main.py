@@ -5,7 +5,7 @@ import sys
 
 from bot_names import bot_name
 from game import Game
-from game_types import BLUE, GREEN, RED
+from game_types import BLUE, GREEN, MATCH_SECONDS, RED
 from loading import available_ais, available_maps, load_ai, load_map
 
 
@@ -215,7 +215,7 @@ def main() -> None:
                 blue_controller = human_controller.choose_action
             else:
                 green_controller = human_controller.choose_action
-        max_seconds = args.max_seconds or game.map_definition.time_limit or 180
+        max_seconds = args.max_seconds or game.map_definition.time_limit or MATCH_SECONDS
         max_ticks = int(max_seconds / args.tick_seconds)
         names = {RED: bot_name(args.red_ai), BLUE: bot_name(args.blue_ai)}
         if GREEN in game.players:

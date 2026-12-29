@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 
 from game import Game
 from game_types import BLUE, GREEN, NEUTRAL, RED, BaseDefinition, EdgeDefinition, MapDefinition, SendAction
@@ -53,6 +54,8 @@ class PlacementTests(unittest.TestCase):
         timed_out = play_match(duel_map(), wait, wait, max_seconds=2.0)
         self.assertEqual(placements(timed_out, {}), {RED: 0.0, BLUE: 0.0})
         self.assertAlmostEqual(timed_out.time_seconds, 2.0)
+        # A map with a time limit of its own keeps it.
+        self.assertAlmostEqual(play_match(replace(duel_map(), time_limit=3.0), wait, wait, max_seconds=2.0).time_seconds, 3.0)
 
     def test_more_players_are_ranked_by_knockout_then_production(self):
         game = Game(load_map("triangle"))

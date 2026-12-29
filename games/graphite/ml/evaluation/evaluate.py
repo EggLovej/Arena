@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from multiprocessing import Pool
 
 from game import Game
-from game_types import BLUE, PLAYERS, RED, MapDefinition
+from game_types import BLUE, MATCH_SECONDS, PLAYERS, RED, MapDefinition
 from loading import available_maps, load_map
 
 from ml.map_generator import generate_map
@@ -43,7 +43,6 @@ from ml.play.players import UNTRAINED, Controller, load_player
 FIRST_EVALUATION_SEED = 900_000
 DEFAULT_GENERATED_MAPS = 30
 DEFAULT_OPPONENTS = ("aggressive_ai", "careful_ai", "strategic_ai")
-MATCH_SECONDS = 180.0
 TRAINING = "network in training"  # how ``evaluate_model`` names the network it measures
 
 
@@ -244,10 +243,10 @@ def play_match(
     blue: Controller,
     max_seconds: float = MATCH_SECONDS,
 ) -> Game:
-    """Play one match to the end."""
+    """Play one match to the end, or to the map's time limit (``max_seconds`` for maps without one)."""
 
     game = Game(definition)
-    max_ticks = round(max_seconds / game.seconds_per_tick)
+    max_ticks = round((definition.time_limit or max_seconds) / game.seconds_per_tick)
     while not game.is_finished() and game.tick < max_ticks:
         game.step({RED: red(game.view_for(RED)), BLUE: blue(game.view_for(BLUE))})
     return game

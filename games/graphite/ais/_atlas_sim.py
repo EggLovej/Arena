@@ -25,10 +25,10 @@ original tick, even between decisions. Forecasts never mutate the real game."""
     def view(self, player):
         s = self.state
         if self._cached_tick != self.tick:
-            self._cached_view = GameView(player, s.tick + self.tick, (s.tick + self.tick) * s.seconds_per_tick, s.seconds_per_tick, tuple((BaseView(b.id, o, u, b.production_rate, b.x, b.y) for b, o, u in zip(s.bases, self.owners, self.units))), s.edges, tuple((FleetView(f.owner, f.units, f.source_id, f.target_id, f.remaining_time, f.total_time) for t, f in self.fleets)))
+            self._cached_view = GameView(player, s.tick + self.tick, (s.tick + self.tick) * s.seconds_per_tick, s.seconds_per_tick, tuple((BaseView(b.id, o, u, b.production_rate, b.x, b.y) for b, o, u in zip(s.bases, self.owners, self.units))), s.edges, tuple((FleetView(f.owner, f.units, f.source_id, f.target_id, f.remaining_time, f.total_time) for t, f in self.fleets)), s.time_limit)
             self._cached_tick = self.tick
         v = self._cached_view
-        return GameView(player, v.tick, v.time_seconds, v.seconds_per_tick, v.bases, v.edges, v.fleets)
+        return GameView(player, v.tick, v.time_seconds, v.seconds_per_tick, v.bases, v.edges, v.fleets, v.time_limit)
 
     def step(self, actions, step_ticks):
         """Apply simultaneous sends, then advance original ticks through every arrival."""
