@@ -4,7 +4,7 @@ import numpy as np
 from mathutils import Matrix,Vector
 
 HERE=os.path.dirname(os.path.abspath(__file__))
-WORK=os.environ.get('TR') or os.path.expanduser('~/graphite-trailers/work')   # pictures made or copied by prepare.sh
+WORK=os.environ.get('TR') or os.path.expanduser('~/graphite-trailers/work')   # what is not in git, see README.md
 RED,BLUE=(1,.035,.02),(.05,.32,1)
 
 # --- time

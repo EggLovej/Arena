@@ -38,7 +38,7 @@ def main():
     a=argparse.ArgumentParser();a.add_argument('film',choices=CARDS);a.add_argument('pictures');a.add_argument('audio');a.add_argument('out');a.add_argument('--height',type=int);a=a.parse_args()
     W,H,prefix,n=SIZE[a.film]
     if a.height: W,H=round(W*a.height/H/2)*2,a.height
-    ff=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{W}x{H}','-r',str(FPS),'-i','-','-i',a.audio,'-map','0:v','-map','1:a','-af',f'apad=pad_dur={HOLD}','-vf','scale=out_color_matrix=bt709:out_range=tv,format=yuv420p',
+    ff=subprocess.Popen(['ffmpeg','-y','-loglevel','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{W}x{H}','-r',str(FPS),'-i','-','-i',a.audio,'-map','0:v','-map','1:a','-af',f'apad=pad_dur={HOLD}','-vf','scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p',
         '-c:v','libx264','-preset','slow','-crf','16','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-c:a','aac','-b:a','320k','-shortest','-movflags','+faststart',a.out],stdin=subprocess.PIPE)
     dark=a.film=='first-move';made={};v=np.mgrid[0:H,0:W][0].astype(np.float32)/H;floor=np.clip((v-.62)/.25,0,1)[...,None]
     def finish(x,t,end):
