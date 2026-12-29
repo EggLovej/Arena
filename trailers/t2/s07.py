@@ -135,9 +135,9 @@ def build(sc):
             puffs=dust(t,26,7,(0,RACE+d-13,.6),(20,8,.4),3.6,.09,pale,(0,-6,2.2),.9)+dust(t,16,8,(0,RACE+d-1,.2),(9,5,.1),1.1,.13,pale,(0,-9,1.2),.6)+dust(t,18,9,(0,RACE+d-55,3),(26,24,2),9,.07,(.22,.10,.09),(0,-4,3),1.8)
             return dict(puffs=puffs,fog=dict(start=22,density=1/190,grey=.20,gap=.45,height=16,ceiling=0),sky=dict(base=.10,gap=[196,26,.60],tints=[[165,8,20,10,.12,.006,.003]]),exposure=1.1,soft=10)
         if k==2:
-            u=t-CUTS[1];d=46*u;pour(t,d);p=np.array([-66+16*u,FLOOD-215+42*u,64-9*u])+shake(t,.35,8,3);look(p,(24,FLOOD+75+42*u,0),24,roll=3-3*u)
+            u=t-CUTS[1];d=46*u;pour(t,d);p=np.array([-58+24*u,FLOOD-330+d+62*u,keys(u,(0,62),(1.75,11))])+shake(t,.30+.25*u,9,3);look(p,(14,FLOOD+40+d+30*u,keys(u,(0,-4),(1.7,14))),23,roll=7-7*u)   # a dive from high up to just over the spears
             edge=[[float(x),float(FLOOD+d+4+24*math.sin(x/21+1)+14*math.sin(x/7.3)-.016*x*x+4*math.sin(5*t+x)),3.,float(6+2.5*math.sin(x*3.3)),.10,.17,.15,.145] for x in range(-85,86,7)]
-            return dict(puffs=edge+dust(t,40,10,(0,FLOOD+d-150,4),(80,105,3),15,.035,(.12,.040,.034),(0,-9,5),2.2),fog=dict(start=150,density=1/1100,grey=.30,gap=.4,ceiling=0),sky=dict(base=.14,gap=[-6,20,.6],tints=[[30,4,24,9,0,.05,.22]]),exposure=1.05)
+            return dict(puffs=edge+dust(t,40,10,(0,FLOOD+d-150,4),(80,105,3),15,.035,(.12,.040,.034),(0,-9,5),2.2),fog=dict(start=120,density=1/900,grey=.14,gap=.45,ceiling=0),sky=dict(base=.06,low=.16,gap=[-4,15,.6],tints=[[34,5,22,9,0,.03,.14],[-42,8,24,12,.10,.004,.002]]),exposure=1.05)
         u=t-CUTS[2];M=motion(t);apex.o.matrix_basis=M;flare=1+.5*math.sin(2*math.pi*1.25*u+1);apex.eyes([70*flare]*2+[45*flare]*4);apex.mane(.34+.12*flare);b4(t,30*u);c4(t,14*u);swap(tr,trails(motion,t))
         p=np.array([9-5*u,BEAST+118+4*u,1.5+.3*u])+shake(t,.35+.5*max(0,math.sin(2*math.pi*1.25*u))**6,10,4);look(p,(0,BEAST,20+44*smooth(u,.2,2)),23,roll=2*math.sin(2.5*u))
         y=M.translation.y;puffs=dust(t,40,14,(0,y+30,3),(110,16,6),19,.045,(.13,.034,.028),(0,16,12),1.5)+dust(t,34,15,(0,BEAST+48+14*u,1),(60,30,1),4,.06,(.24,.13,.12),(0,-5,4),1.2)+dust(t,12,16,(0,y+44,26),(80,8,12),18,.02,(.10,.03,.026),(0,10,14),1.3)
