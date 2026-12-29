@@ -19,6 +19,7 @@ DEFAULT=dict(
              tints=[[17,16,11,11,0,.022,.085],[-17,9,10,9,.06,0,0]]),   # coloured cloud: azimuth, elevation, their widths, r, g, b
     fog=dict(start=70,density=1/900,floor=.14,low=2.2,height=38,          # distance before it begins, per metre, share at any height, extra near the ground and how high that reaches
              grey=.16,gap=.62,width=14,ceiling=560),                       # its own grey, how much the gap lights it and how widely, height where things vanish into cloud (0 = never)
+    soft=0,                  # pixels (at 2048 wide) by which depth is smoothed, against speckled dust round motion blur
     clear=[],                # [x, y, z, radius, amount]: places where fog is thinner, so a giant stays readable
     puffs=[],                # dust and smoke: [x, y, z, radius, density, r, g, b]; see scene coordinates. Density about .01 to .1 per metre
 )
@@ -63,19 +64,20 @@ def grade(src,dst,W=1920):
     sky=np.clip(sky,.012,1.3)[...,None]*np.array([1,.995,.975],np.float32)
     for a,e,wa,we,*c in S['tints']: sky+=(np.exp(-(off(a)/wa)**2-((el-e)/we)**2)*np.clip(.6+.35*c2,0,2))[...,None]*np.array(c,np.float32)
     # --- fog: thickens with distance, hugs the ground, lit by the gap
-    F=s['fog'];solid=A[...,0]>.01;R=P-o;dist=np.linalg.norm(R,axis=-1);dist=np.where(solid,dist,3e4);dist=np.where(A[...,0]<.98,cv2.erode(dist.astype(np.float32),np.ones((5,5),np.uint8)),dist);z=o[2]+d[...,2]*dist
+    # (a position is one sample: at edges it may be the empty sky's zero, so those take the nearest neighbour's distance)
+    F=s['fog'];solid=A[...,0]>.01;R=P-o;dist=np.linalg.norm(R,axis=-1);dist=np.where(solid&(P!=0).any(-1),dist,3e4);dist=np.where(A[...,0]<.98,cv2.erode(dist.astype(np.float32),np.ones((5,5),np.uint8)),dist);dist=1/blur(1/np.maximum(dist,.1).astype(np.float32),s['soft']*K) if s['soft'] else dist;z=o[2]+d[...,2]*dist
     h=F['height'];z0=max(0.,float(o[2]));z1=np.maximum(z,0);dz=np.where(np.abs(z1-z0)<.5,.5,z1-z0);avg=np.clip((np.exp(-z0/h)-np.exp(-(z0+dz)/h))*h/dz,0,1)
     tau=np.maximum(dist-F['start'],0)*F['density']*(F['floor']+F['low']*avg)
     for x,y,zz,r,am in s['clear']: tau=tau*(1-am*np.exp(-np.sum((o+d*dist[...,None]-np.array([x,y,zz]))**2,-1)/(r*r)))
     fog=np.clip(1-np.exp(-tau),0,.96)
     if F['ceiling']: fog=np.clip(fog+.7*np.clip((z-F['ceiling']+55*c1)/420,0,1),0,.98)
     fogc=(F['grey']+F['gap']*np.exp(-(off(g[0])/F['width'])**2)*min(1,g[2]/.6))[...,None]*np.array([1,.99,.97],np.float32);fog=(fog*solid)[...,None]
-    img=np.where(A>1e-3,C/np.maximum(A,1e-3),0)*(1-fog)+fogc*fog;out=img*A+sky*(1-A)
+    img=np.where(A>1e-3,C/np.maximum(A,1e-3),0)*(1-fog)+fogc*fog;out=img*A;behind=sky*(1-A)   # things and sky stay apart until the dust is in, or edges would show a rim
     # --- glow from everything that shines, before the dust so the dust can hide it
     e=np.clip(E*A,0,9)*(1-.6*fog);e=e*(e.max(-1,keepdims=True)>.35);G=[(.22,1.6),(.16,5),(.12,18),(.10,60)];out=out+1.15*s['glow']*sum(w*blur(e,q*K) for w,q in G)
     # --- dust and smoke: soft balls of haze, cut off by what stands in front of them
     if s['puffs']:
-        k=2;D=cv2.resize(d,(W//k,H//k),interpolation=cv2.INTER_AREA);T=cv2.resize(dist.astype(np.float32),(W//k,H//k),interpolation=cv2.INTER_AREA);hh,ww=T.shape;acc=np.zeros((hh,ww,3),np.float32);thru=np.ones((hh,ww),np.float32)
+        k=2;D=cv2.resize(d,(W//k,H//k),interpolation=cv2.INTER_AREA);T=cv2.resize(dist.astype(np.float32),(W//k,H//k),interpolation=cv2.INTER_AREA);hh,ww=T.shape;dust=[(np.zeros((hh,ww,3),np.float32),np.ones((hh,ww),np.float32)) for _ in range(2)]   # colour and what shines through, over things and over sky
         right,up,back=M[:3,0],M[:3,1],M[:3,2]
         for i,p in sorted(enumerate(s['puffs']),key=lambda q:float((np.array(q[1][:3])-o)@back)):   # nearest last in depth order: back is -forward, so farthest has the lowest value
             c=np.array(p[:3],np.float32)-o;r=p[3];zc=float(-(c@back))
@@ -84,10 +86,12 @@ def grade(src,dst,W=1920):
                 cx=ww/2+float(c@right)/zc*f*ww;cy=hh/2-float(c@up)/zc*f*ww;rr=2.3*r/zc*f*ww*1.15;x0,x1,y0,y1=int(max(0,cx-rr)),int(min(ww,cx+rr+1)),int(max(0,cy-rr)),int(min(hh,cy+rr+1))
                 if x1<=x0 or y1<=y0: continue
             else: x0,x1,y0,y1=0,ww,0,hh
-            w=(slice(y0,y1),slice(x0,x1));dd=D[w];b=dd@c;m=dd*b[...,None]-c;perp=np.sum(m*m,-1);L=.886*r*np.exp(-perp/(r*r))*(erf((T[w]-b)/r)+erf(b/r))
-            n=take(tile(31,9,rough=1.4),(m@right)/r*.11+i*.37+t*.006,(m@up)/r*.11+i*.61-t*.010);a=1-np.exp(-np.maximum(L*p[4]*np.clip(1+.75*n,0,3),0));sh=(1+.30*n+.35*np.clip((m@up)/r,-1,1))[...,None]
-            acc[w]=acc[w]*(1-a[...,None])+np.array(p[5:8],np.float32)*np.clip(sh,.2,2)*a[...,None];thru[w]*=1-a
-        out=out*cv2.resize(thru,(W,H),interpolation=cv2.INTER_LINEAR)[...,None]+cv2.resize(acc,(W,H),interpolation=cv2.INTER_LINEAR)
+            w=(slice(y0,y1),slice(x0,x1));dd=D[w];b=dd@c;m=dd*b[...,None]-c;perp=np.sum(m*m,-1);L=.886*r*np.exp(-perp/(r*r));near=erf(b/r)
+            n=take(tile(31,9,rough=1.4),(m@right)/r*.11+i*.37+t*.006,(m@up)/r*.11+i*.61-t*.010);L=L*p[4]*np.clip(1+.75*n,0,3);sh=(1+.30*n+.35*np.clip((m@up)/r,-1,1))[...,None]
+            col=np.array(p[5:8],np.float32)*np.clip(sh,.2,2)
+            for (acc,thru),far in zip(dust,(erf((T[w]-b)/r),1)): a=1-np.exp(-np.maximum(L*(far+near),0));acc[w]=acc[w]*(1-a[...,None])+col*a[...,None];thru[w]*=1-a
+        (acc,thru),(acc2,thru2)=[[cv2.resize(q,(W,H),interpolation=cv2.INTER_LINEAR) for q in p] for p in dust];out=out*thru[...,None]+acc*A;behind=behind*thru2[...,None]+acc2*(1-A)
+    out=out+behind
     # --- film curve
     out=out*s['exposure'];x=np.clip(out,0,50);x=np.clip((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0,1)**(1/2.2);x=np.clip(x+.55*(x*x*(3-2*x)-x)-.012,0,1)
     # --- it is a drawing: only red and blue keep their colour, and the greys carry pencil strokes redrawn eight times a second

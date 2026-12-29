@@ -107,25 +107,43 @@ class Fortress:
     """A ring-shaped fortress of radius R at (x, y): wall with battlements, towers, a gate facing `gate` (heading in radians) and
     a keep. Its lights and banners show the owner: 'red', 'blue' or None. rise(s) lifts it out of the page, s from 0 to 1."""
     def __init__(s,x,y,R=40,owner=None,gate=-math.pi/2,seed=0,towers=10):
-        s.H=.34*R;H=s.H;b=Solid();n=96
-        for i in range(n):   # the wall, open at the gate, with merlons
-            a=2*math.pi*i/n;d=(a+math.pi)%(2*math.pi)-math.pi;M=Matrix.Rotation(a+gate,4,'Z')
-            if abs(d)<.11: continue
-            w=math.pi*R/n*1.04;b.box((R*.93,-w,0),(R,w,H),0,M);b.box((R*.975,-w*.55,H),(R*1.01,w*.55,H*1.12),0,M);b.box((R*1.0,-w,H*.80),(R*1.012,w,H*.83),2,M)
-        for i in range(towers):
-            a=gate+2*math.pi*(i+.5)/towers if i not in(0,) else gate+.17;T=Matrix.Translation((R*.97*math.cos(a),R*.97*math.sin(a),0));b.lathe([(R*.085,0),(R*.075,H*1.35),(R*.095,H*1.42),(R*.095,H*1.6),(R*.07,H*1.6),(.01,H*2.1)],14,0,tilt=T);b.lathe([(R*.0965,H*1.46),(R*.0965,H*1.51)],14,2,tilt=T)
-        b.lathe([(R*.085,0),(R*.075,H*1.35),(R*.095,H*1.42),(R*.095,H*1.6),(R*.07,H*1.6),(.01,H*2.1)],14,0,tilt=Matrix.Translation((R*.97*math.cos(gate-.17),R*.97*math.sin(gate-.17),0)))
-        b.lathe([(R*.34,0),(R*.30,H*1.2),(R*.33,H*1.26),(R*.33,H*1.4),(R*.24,H*1.4),(R*.20,H*2.6),(R*.23,H*2.7),(R*.23,H*2.9),(R*.17,H*2.9),(R*.13,H*3.6),(.01,H*4.6)],24,0);b.lathe([(R*.333,H*1.30),(R*.333,H*1.34)],24,2);b.lathe([(R*.233,H*2.76),(R*.233,H*2.82)],24,2)
-        s.stone=stone();s.trim=mat('trim',(.03,.03,.03),.5);s.glow=mat('fortglow',(.02,.02,.02),1,(1,1,1),0);s.o=link(bpy.data.objects.new('fortress',b.data('fortress',[s.stone,s.trim,s.glow])));s.o.location=(x,y,0);s.R=R
+        s.H=.34*R;H=s.H;b=Solid();rng=np.random.default_rng(seed+11);turn=lambda a:Matrix.Rotation(a,4,'Z')   # materials: 0 stone, 1 dark roofs and slits, 2 the owner's light
+        def crown(r,z,n,T=None,h=.10*H):   # a ring of merlons; their size is what tells how big the walls are
+            for i in range(n): w=math.pi*r/n*.55;b.box((r*.94-.02*R,-w,z),(r,w,z+h),0,(T or Matrix())@turn(2*math.pi*i/n))
+        def windows(r,z,n,T=None,lit=.5,h=.10*H):
+            for i in range(n): w=.0055*R;b.box((r*.9,-w,z),(r+.002*R,w,z+h),2 if rng.random()<lit else 1,(T or Matrix())@turn(2*math.pi*(i+.5)/n))
+        def tower(a,r,rad,z0,top,n=14,roof=.75*H):
+            T=Matrix.Translation((r*math.cos(a),r*math.sin(a),0));b.lathe([(rad*1.18,z0),(rad,z0+(top-z0)*.35),(rad*.94,top-.22*H),(rad*1.2,top-.10*H),(rad*1.2,top)],n,0,tilt=T);crown(rad*1.2,top,9,T,.07*H)
+            b.lathe([(rad*1.05,top),(rad*.62,top+roof*.36),(rad*.24,top+roof*.8),(rad*.03,top+roof*1.25)],n,1,tilt=T);b.lathe([(rad*1.215,top-.085*H),(rad*1.215,top-.055*H)],n,2,tilt=T)
+            for z in np.arange(z0+.35*H,top-.3*H,.32*H): windows(rad,z,5,T@turn(rng.uniform(0,6)),.45,.085*H)
+        n=192;w=math.pi*R/n*1.04
+        for i in range(n):   # the outer wall, open at the gate
+            a=2*math.pi*i/n;d=(a+math.pi)%(2*math.pi)-math.pi;M=turn(a+gate);gone=abs(d)<.10
+            b.box((R*.93,-w,H*.62 if gone else 0),(R,w,H*(1.22 if gone else 1)),0,M)
+            if i%2: b.box((R*.985,-w*1.1,H*(1.22 if gone else 1)),(R*1.012,w*1.1,H*(1.34 if gone else 1.10)),0,M)
+            b.box((R,-w,H*(1.10 if gone else .90)),(R*1.012,w,H*(1.22 if gone else 1)),0,M);b.box((R,-w,H*.835),(R*1.006,w,H*.858),2,M)
+            if gone: continue
+            if i%6==0: b.box((R,-w*.8,0),(R*1.035,w*.8,H*.62),0,M);b.box((R,-w*.8,H*.62),(R*1.018,w*.8,H*.9),0,M)   # buttresses
+            if i%6==3: b.box((R*.99,-w*.25,H*.45),(R*1.002,w*.25,H*.60),2 if rng.random()<.35 else 1,M)
+            if 20<i<64 or 128<i<172: k=(i-20 if i<64 else 172-i)/44;b.box((R*.875,-w,0),(R*.93,w,H*k),0,M)   # stairs up the inside
+        for i in range(towers): a=gate+2*math.pi*(i+.5)/towers if i else gate+.17;tower(a,R*.97,R*(.080 if i else .088),0,H*(1.62 if i in(0,) else 1.35+.25*rng.random()))
+        tower(gate-.17,R*.97,R*.088,0,H*1.62)
+        b.lathe([(R*.40,0),(R*.36,H*.35),(R*.33,H*1.2),(R*.35,H*1.28),(R*.35,H*1.4)],40,0);crown(R*.35,H*1.4,40);b.lathe([(R*.353,H*1.30),(R*.353,H*1.325)],40,2);windows(R*.337,H*.62,22,lit=.3,h=.2*H);windows(R*.332,H*1.0,30,lit=.5)
+        for i in range(8): a=gate+math.pi*(i+.5)/4;tower(a,R*.285,R*.045,H*1.3,H*(2.1+.35*(i%2)),10,H*.7)   # a crown of turrets round the keep
+        b.lathe([(R*.22,H*1.4),(R*.17,H*2.7),(R*.20,H*2.82),(R*.20,H*2.95)],28,0);crown(R*.20,H*2.95,24,h=.09*H);b.lathe([(R*.203,H*2.85),(R*.203,H*2.88)],28,2)
+        for z,q in((1.75,14),(2.1,12),(2.42,12)): windows(R*(.22-.05*(z-1.4)/1.3),H*z,q,lit=.6,h=.14*H)
+        b.lathe([(R*.15,H*2.95),(R*.13,H*3.45),(R*.15,H*3.52),(R*.15,H*3.6)],20,0);crown(R*.15,H*3.6,16,h=.07*H);windows(R*.142,H*3.12,10,lit=.7,h=.16*H);b.lathe([(R*.13,H*3.6),(R*.075,H*4.0),(R*.03,H*4.6),(.002*R,H*5.3)],20,1)
+        for i in range(4): M=turn(gate+math.pi*(i+.5)/2);b.box((R*.33,-.02*R,H*.86),(R*.94,.02*R,H*.95),0,M);[b.box((R*r-.012*R,-.016*R,0),(R*r+.012*R,.016*R,H*.86),0,M) for r in(.48,.63,.78)]   # bridges from keep to wall
+        s.stone=stone();s.trim=mat('trim',(.045,.045,.05),.55);s.glow=mat('fortglow',(.02,.02,.02),1,(1,1,1),0);s.o=link(bpy.data.objects.new('fortress',b.data('fortress',[s.stone,s.trim,s.glow])));s.o.location=(x,y,0);s.R=R
         s.flags=[]
         for a in(gate-.17,gate+.17):
-            f=Banner(0,0,H*.62,R*.13,H*.95,None,seed+a,z=0,heading=0);f.root.parent=s.o;f.root.location=(R*1.09*math.cos(a),R*1.09*math.sin(a),H*.6);f.root.rotation_euler=(0,0,a+math.pi/2);s.flags.append(f)
+            f=Banner(0,0,H*.62,R*.13,H*.95,None,seed+a,z=0,heading=0);f.root.parent=s.o;f.root.location=(R*1.09*math.cos(a),R*1.09*math.sin(a),H*.6);f.root.rotation_euler=(0,0,a+math.pi/2);f.root.children[1].hide_render=True;s.flags.append(f)   # it hangs from the wall, not from a pole
         s.set_owner(owner)
     def set_owner(s,kind,power=2.0):
         """Whose it is; power is how brightly its lights burn (raise it for a moment when it changes hands)."""
         set_glow(s.glow,power if kind else 0,{'red':RED,'blue':(.10,.42,1),None:(1,1,1)}[kind])
         for f in s.flags: f.set_owner(kind)
-    def rise(s,k): s.o.location.z=-(1-k)*s.H*5
+    def rise(s,k): s.o.location.z=-(1-k)*s.H*5.4
     def wave(s,t):
         for f in s.flags: f.wave(t)
 
@@ -142,21 +160,36 @@ def relief(name,colour,height,alpha,glow=None,size=172,depth=48,step=3,extra=Non
     return obj(name,V,F,[m],smooth=True,uv=np.stack([gx.ravel(),1-gy.ravel()],-1))
 class Apex:
     """The beast. o is its object (172 m tall; scale it freely). eyes(list of six, see EYES) sets how brightly each eye burns: 26 is
-    the look of the still, 0 shut. mane(p) sets the glow of the red in its fur (.30 in the still)."""
+    the look of the still, 0 shut. mane(p) sets the glow of the red in its fur (.30 in the still). move(t) brings it to life."""
     def __init__(s,size=172,step=3):
-        D=np.load(os.path.join(WORK,'apex.npz'));s.power=[]
+        D=np.load(os.path.join(WORK,'apex.npz'));s.power=[];s.lids=[];s.size=size;s.h=D['h']
         def shine(q,tex,em):
             em.inputs[0].default_value=(*RED,1);c=q.add('SeparateColor');q.link(tex.outputs[0],c.inputs[0]);red=q.math('MAXIMUM',q.math('SUBTRACT',c.outputs[0],c.outputs[1]),0)
             s.fur=q.n.new('ShaderNodeValue');total=q.math('MULTIPLY',red,s.fur.outputs[0]);uv=q.add('SeparateXYZ',Vector=q.add('TexCoord').outputs['UV'])
-            mask=q.add('TexImage',image=bpy.data.images.load(os.path.join(WORK,'apex_eyes.png'))).outputs[0]
-            for x,y in EYES:
-                v=q.n.new('ShaderNodeValue');s.power.append(v);d=q.math('ADD',q.math('POWER',q.math('SUBTRACT',uv.outputs[0],x/1254),2),q.math('POWER',q.math('SUBTRACT',uv.outputs[1],1-y/1254),2))
-                total=q.math('ADD',total,q.math('MULTIPLY',q.math('MULTIPLY',mask,q.math('LESS_THAN',d,.0025)),v.outputs[0]))
-            q.link(total,em.inputs[1])
+            mask=q.add('TexImage',image=bpy.data.images.load(os.path.join(WORK,'apex_eyes.png'))).outputs[0];shut=0
+            for (x,y),slant in zip(EYES,(.4,-.4,-.5,.3,0,0)):
+                v=q.n.new('ShaderNodeValue');s.power.append(v);dx=q.math('SUBTRACT',uv.outputs[0],x/1254);dy=q.math('SUBTRACT',uv.outputs[1],1-y/1254)
+                here=q.math('MULTIPLY',mask,q.math('LESS_THAN',q.math('ADD',q.math('POWER',dx,2),q.math('POWER',dy,2)),.0025))
+                h=q.n.new('ShaderNodeValue');s.lids.append(h);h=h.outputs[0];slit=q.ramp(q.math('ABSOLUTE',q.math('ADD',dy,q.math('MULTIPLY',dx,slant))),h,q.math('MULTIPLY',h,.5))   # the lids part along the eye's slant
+                total=q.math('ADD',total,q.math('MULTIPLY',q.math('MULTIPLY',here,slit),v.outputs[0]));shut=q.math('ADD',shut,q.math('MULTIPLY',here,q.math('SUBTRACT',1,slit)))
+            q.link(total,em.inputs[1]);lid=q.add('VectorMath',operation='SCALE');q.link(tex.outputs[0],lid.inputs[0]);q.link(q.math('SUBTRACT',1,shut),lid.inputs['Scale']);q.link(lid.outputs[0],q.bsdf.inputs['Base Color'])
         s.o=relief('apex',os.path.join(WORK,'apex_col.png'),D['h'],D['al'],size=size,depth=48*size/172,step=step,extra=shine);s.o.data.materials[0].node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value=.5;s.mane(.30);s.eyes([26]*6)
     def mane(s,p): s.fur.outputs[0].default_value=p
-    def eyes(s,p):
-        for v,x in zip(s.power,p): v.outputs[0].default_value=x
+    def eyes(s,p,open=(1,)*6):
+        """open, from 0 to 1 for each eye, is how far its lids have parted."""
+        for v,x,h,k in zip(s.power,p,s.lids,open): v.outputs[0].default_value=x;h.outputs[0].default_value=1 if k>=1 else .016*k+1e-5
+    def at(s,x,y,out=0):
+        """Where pixel (x, y) of the portrait is in the world, moved out metres toward the viewer."""
+        k=s.h.shape[0]/1254;return s.o.matrix_basis@Vector(((x/1254-.5)*s.size,-s.h[int(y*k),int(x*k)]*48*s.size/172-out,(1-y/1254)*s.size))
+    def move(s,t,heads=1,mane=1):
+        """Sways the four side heads and streams the mane and smoke at the edges; horns, crown and lion's face stay rigid."""
+        d=s.o.data
+        if not hasattr(s,'rest'): s.rest=np.empty(len(d.vertices)*3,np.float32);d.vertices.foreach_get('co',s.rest);s.rest=s.rest.reshape(-1,3)
+        v=s.rest/s.size;x=v[:,0]+.5;y=1-v[:,2];o=np.zeros_like(v);bone=np.exp(-(((x-.5)/.25)**4+((y-.15)/.24)**4))
+        w=np.clip((np.hypot(x-.5,y-.5)-.27)/.2,0,1)**2*(1-bone)*.011*mane;p=2.4*t;o[:,0]=w*np.sin(19*y+7*x-p);o[:,2]=w*np.sin(17*x-6*y-1.3*p+2)
+        for i,(a,b,r) in enumerate(((.18,.42,.15),(.87,.44,.13),(.21,.69,.12),(.84,.72,.13))):   # a turn about the neck, with a nod
+            g=np.exp(-(((x-a)**2+(y-b)**2)/r**2)**2)*heads;q=.05*math.sin((.9+.13*i)*t+2.1*i);o[:,0]+=g*(q*(y-b)+.006*math.sin(1.1*t+i));o[:,2]+=g*(q*(x-.5)*.5+.007*math.sin(1.4*t+1.7*i));o[:,1]-=g*.02*math.sin(.8*t+1.3*i)
+        d.vertices.foreach_set('co',((v+o)*s.size).ravel());d.update()
 def far_apex():
     """Apex where it looms over its army in the wide shots."""
     a=Apex();a.o.location=(-168,345,-19);a.o.rotation_euler=(math.radians(4),0,math.radians(24));return a
