@@ -7,13 +7,21 @@ from scene import balls,mat,mesh,obj,swap
 def envelope(t,rise=.03,fall=.16):
     """The jolt of a blow: 0 before it, 1 at its height, gone soon after."""
     return 0 if t<0 else min(1,t/rise)*math.exp(-t/fall)
-def recorded(d,T,near=0,**what):
-    """d.play(T), but roads end at the rims, so that arrowheads never cover the circles. Motion blur compares a moment with those just
-    before and after it, so with it what leaves or arrives within `near` ticks must be there too, already or still under the paper."""
-    m=d.match;around={k:v for i in range(int(T-near),int(T+near)+1) for k,v in m.at(i)['fleets'].items()};f=[]
-    for k,(o,u,a,b,t,sec) in around.items():
-        A,B=m.bases[a],m.bases[b];p=min(1,max(0,(T-t)*.1/sec));L=math.hypot(B['x']-A['x'],B['y']-A['y']);f.append({**m.moved(dict(key=k,owner=o,units=u,a=a,b=b,dep=t),(A['r']+(L-A['r']-B['r'])*p)/L),'p':p})
-    d.play(T,arrows=f,**{'fleets':[q for q in f if 0<q['p']<1],**what})
+def pieces(d,T,near=0):
+    """The arrowheads at tick T like d.match.fleets(T), but on roads that end at the rims, so that they never cover the circles.
+    Motion blur compares a moment with those just before and after it, so with it what leaves or arrives within `near` ticks must be
+    there too: it lies under the paper at the end of its road."""
+    m=d.match;out=[]
+    for k,(o,u,a,b,t,sec) in {k:v for i in range(int(T-near),int(T+near)+1) for k,v in m.at(i)['fleets'].items()}.items(): out.append(rimmed(m,dict(key=k,owner=o,units=u,a=a,b=b,dep=t),min(1,max(0,(T-t)*.1/sec))))
+    return out
+def rimmed(m,f,p):
+    """The arrowhead f, put at p (0 to 1) of the way from rim to rim."""
+    A,B=m.bases[f['a']],m.bases[f['b']];L=math.hypot(B['x']-A['x'],B['y']-A['y']);return {**m.moved(f,(A['r']+(L-A['r']-B['r'])*p)/L),'p':p}
+def recorded(d,T,near=0,f=None,**what):
+    """d.play(T) with these arrowheads, or the given ones; those under the paper are not drawn, as it is not flat enough to cover them."""
+    f=pieces(d,T,near) if f is None else f;d.play(T,arrows=f,fleets=[q for q in f if 0<q['p']<1],**what)
+    for q in f:
+        for o in d.pool[q['key']]: o.hide_render=not 0<q['p']<1
 class Drops:
     """Drops of ink that leap from a circle (map position and radius) as far as reach, in scene units; at(t): t seconds after the hit."""
     def __init__(s,desk,x,y,r,owner,reach,seed,n=110):
