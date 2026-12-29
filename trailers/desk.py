@@ -88,6 +88,11 @@ class Desk:
         if units not in s.words:
             c=bpy.data.curves.new('t','FONT');c.body=str(units);c.font=s.font;c.size=13.5*U*K;c.align_x='CENTER';c.align_y='CENTER';c.extrude=.0003;c.materials.append(s.white);s.words[units]=c
         return s.words[units]
+    def _fit(s,units,a):
+        """Scale and place along its middle line that keep an upright number on an arrowhead which points at angle a."""
+        w,h=4.7*len(str(units)),4.9;corners=[(i*w*math.cos(a)-j*h*math.sin(a),abs(i*w*math.sin(a)+j*h*math.cos(a))) for i in(-1,1) for j in(-1,1)]
+        front,back=max(x+y*29/11 for x,y in corners),max(-x-y*4/11 for x,y in corners);k=min(1,27/(front+back))   # the arrowhead is 25 long there; digits are rounder than their box
+        return k,(18-k*front-9+k*back)/2*U*K
     def arrows(s,fleets):
         """Places a numbered arrowhead for each of match.fleets(T) (or dicts like them) and hides the rest. They rise out of the
         ink of the circle they leave, sink into the one they reach, and lean on the one behind where they crowd."""
@@ -102,7 +107,7 @@ class Desk:
             M=Matrix.Translation(P(x,y,z))@Euler((0,0,-a+.03*math.sin(f['dep']*2.3))).to_matrix().to_4x4()@Matrix.Rotation(-math.atan2(tip-tail,LONG),4,'Y')@Matrix.Translation((NOSE,0,0))@Matrix.Rotation(tilt,4,'Y')@Matrix.Translation((-NOSE,0,0))
             if o.data!=s.shape[f['owner']]: o.data=s.shape[f['owner']]
             if t.data!=s._word(f['units']): t.data=s._word(f['units'])
-            o.matrix_world=M;t.matrix_world=M@Matrix.Translation((-.02,0,THICK+.0006))@Matrix.Rotation(a,4,'Z')
+            k,x=s._fit(f['units'],a);o.matrix_world=M;t.matrix_world=M@Matrix.Translation((x,0,THICK+.0006))@Matrix.Rotation(a,4,'Z')@Matrix.Scale(k,4)
     def _seconds(s,f): return next(t for a,b,t in s.match.roads if {a,b}=={f['a'],f['b']})
     # --- light
     def _lamp(s,at):
