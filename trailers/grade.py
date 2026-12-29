@@ -84,7 +84,7 @@ def grade(src,dst,W=1920):
             c=np.array(p[:3],np.float32)-o;r=p[3];zc=float(-(c@back))
             if zc<-2*r: continue
             if zc>2.4*r:   # only the part of the picture it covers
-                cx=ww/2+float(c@right)/zc*f*ww;cy=hh/2-float(c@up)/zc*f*ww;rr=2.3*r/zc*f*ww*1.15;x0,x1,y0,y1=int(max(0,cx-rr)),int(min(ww,cx+rr+1)),int(max(0,cy-rr)),int(min(hh,cy+rr+1))
+                cx=ww/2+float(c@right)/zc*f*ww;cy=hh/2-float(c@up)/zc*f*ww;rr=2.3*r/zc*f*ww*(1.15 if max(p[5:8])<1 else 1.7);x0,x1,y0,y1=int(max(0,cx-rr)),int(min(ww,cx+rr+1)),int(max(0,cy-rr)),int(min(hh,cy+rr+1))
                 if x1<=x0 or y1<=y0: continue
             else: x0,x1,y0,y1=0,ww,0,hh
             w=(slice(y0,y1),slice(x0,x1));dd=D[w];b=dd@c;m=dd*b[...,None]-c;perp=np.sum(m*m,-1);L=.886*r*np.exp(-perp/(r*r));near=erf(b/r)

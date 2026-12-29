@@ -2,6 +2,7 @@
 eastern citadel, and where its tendrils touch the ground blue glass soldiers stand up out of the light."""
 from world import *
 from soldiers import hero
+from t2.blows import bolt
 DUR=9
 BLUR=True
 MIND=np.array([0,100,124.])
@@ -42,7 +43,7 @@ def build(sc):
         mind.animate(t,.55*fl);under.data.energy=2.6e4*(1+2.5*fl);front.data.energy=5e4*(.6+4*fl)
         h=t/.30;n=min(int(h),len(way)-2);rr=np.random.default_rng(int(t*12)+99);seg=way[max(0,n-3):n+1];seg=seg+[way[n]+(way[n+1]-way[n])*min(1,h-n)];pulses=[]
         for q,u in zip(mind.net,running): f=(u+t*(.25+.4*u))%1*8;i=int(f);pulses.append(q[i]+(q[i+1]-q[i])*(f-i))   # thoughts running along the cords
-        V,F=tubes(lightning(seg,.16,rr,1.1,4),6);b,f=balls(seg+pulses,[.5+1.1*math.exp(-3*abs(h-i-max(0,n-3))) for i in range(len(seg))]+[.38]*len(pulses),10,6);swap(walk,mesh('walk',np.concatenate([V,b]),np.concatenate([F,f+len(V)]),[mind.hot],smooth=True));mind.bolt.hide_render=t<3.2
+        V,F=tubes([p for a,c in zip(seg,seg[1:]) for p in bolt(rr,a,c,.16,.10,4)],6);b,f=balls(seg+pulses,[.5+1.1*math.exp(-3*abs(h-i-max(0,n-3))) for i in range(len(seg))]+[.38]*len(pulses),10,6);swap(walk,mesh('walk',np.concatenate([V,b]),np.concatenate([F,f+len(V)]),[mind.hot],smooth=True));mind.bolt.hide_render=t<3.2
         q=np.concatenate([motes+np.stack([1.5*np.sin(.5*t+motes[:,1]),1.2*np.sin(.4*t+motes[:,0]),.9*t+0*motes[:,0]],-1),low+np.stack([.3*np.sin(.6*t+low[:,2]*9),.25*np.sin(.5*t+low[:,0]*7),.12*t+0*low[:,0]],-1)])
         swap(dust,mesh('dust',*balls(q,np.r_[.07+.09*(np.arange(500)%7)/7,.006+.010*(np.arange(160)%5)/5],6,4),[mind.node]))
         puffs=[[x+1.5*t,y,1.5+1.5*math.sin(.3*t+p),w,.012,.018,.032+.02*fl,.065+.06*fl] for x,y,w,p in mist]
