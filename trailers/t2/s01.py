@@ -48,7 +48,7 @@ def build(sc):
         puffs=[]
         for k in range(12):   # the cloud the pencil comes through, dragged down a little and torn open; only in front, as grade.py leaves a rim round things with bright puffs behind
             b=2*math.pi*k/12+.05*t;o=smooth(t,1.2,4.5);q=(170+230*o)*(1+.2*math.sin(5*k));puffs.append([q*math.cos(b),-abs(q*math.sin(b))-120,640-50*o+30*math.sin(3*k),130+40*math.sin(7*k),.004*smooth(t,1.4,3),.42,.42,.41])
-        for k in range(14): puffs.append([float(q) for q in(-900+130*k+25*t*(1+k%3),260+90*math.sin(4*k),6+6*math.sin(k),70,.004,.55,.545,.53)])   # mist lying between here and there
+        for k in range(34): x=-2145+130*k+25*t*(1+k%3);puffs.append([float(q) for q in(x,260+90*math.sin(4*k),6+6*math.sin(k),70,.004*math.exp(-(x/900)**2),.55,.545,.53)])   # mist lying between here and there, thinner to the sides
         if after:
             R=50+1350*(1-math.exp(-after*.75));fat=1+R/420;thin=math.exp(-after*.6)*(1-.85*smooth(t,6.1,7.3))
             for b,u,w in zip(a,ra,rz):   # the ring: a low dark wall that thins out as it runs
