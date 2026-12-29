@@ -1,5 +1,6 @@
 """Finishes Trailer 2's frames: painted sky, fog, dust, glow, tone, pencil strokes and grain.
-python grade.py FOLDER [--width 1920] [--jobs 4] [--force] turns every NNNN.exr + NNNN.json that run.py left into NNNN.png.
+python grade.py FOLDER [--width 1920] [--jobs 4] [--force] turns every NNNN.exr + NNNN.json that run.py left into NNNN.png;
+NNNN.raw.png, left by shots with FORMAT = 'PNG', are photographs and get only photo().
 
 A shot's frame(t) returns settings that override these (a nested dict replaces only the keys it names):"""
 import argparse,glob,json,math,os,sys
@@ -103,14 +104,19 @@ def grade(src,dst,W=1920):
 def strokes():
     if 's' not in _tiles: q=np.random.default_rng(3).standard_normal((1024,1024)).astype(np.float32);_tiles['s']=q/q.std()
     return _tiles['s']
+def photo(src,dst,W):
+    """A daylight shot (FORMAT = 'PNG'): keeps the colours of the render and adds only soft corners, grain and the fades."""
+    s={'white':0,'dark':0,'vignette':.18,**json.load(open(src[:-8]+'.json'))};x=cv2.imread(src);H=round(x.shape[0]*W/x.shape[1]/2)*2;x=cv2.resize(x,(W,H),interpolation=cv2.INTER_CUBIC).astype(np.float32)/255
+    v,u=np.mgrid[0:H,0:W].astype(np.float32);x*=1-s['vignette']*np.clip(((u/W-.5)*1.6)**2+((v/H-.5)*1.1)**2,0,1)[...,None];g=cv2.GaussianBlur(np.random.default_rng(s['frame']+1).standard_normal((H,W)).astype(np.float32),(0,0),.7)
+    x+=g[...,None]/g.std()*.008;x=(x+(1-x)*s['white'])*(1-s['dark']);cv2.imwrite(dst+'.part.png',(np.clip(x,0,1)*255+.5).astype(np.uint8));os.replace(dst+'.part.png',dst)
 def one(a):
     cv2.setNumThreads(a[3])
-    try: grade(*a[:3]);return None
+    try: (photo if a[0].endswith('.raw.png') else grade)(*a[:3]);return None
     except Exception as e: return f'{a[0]}: {e!r}'
 if __name__=='__main__':
     a=argparse.ArgumentParser();a.add_argument('folder');a.add_argument('--width',type=int,default=1920);a.add_argument('--jobs',type=int,default=4);a.add_argument('--force',action='store_true');a=a.parse_args()
-    todo=[f for f in sorted(glob.glob(os.path.join(a.folder,'[0-9]*.exr'))) if '.part' not in f and (a.force or not os.path.exists(f[:-4]+'.png'))]
+    todo=[f for f in sorted(glob.glob(os.path.join(a.folder,'[0-9]*.exr'))+glob.glob(os.path.join(a.folder,'[0-9]*.raw.png'))) if '.part' not in f and (a.force or not os.path.exists(f[:-8 if f.endswith('.raw.png') else -4]+'.png'))]
     with ProcessPoolExecutor(a.jobs) as p:
-        for e in p.map(one,[(f,f[:-4]+'.png',a.width,max(1,4//a.jobs)) for f in todo]):
+        for e in p.map(one,[(f,f[:-8 if f.endswith('.raw.png') else -4]+'.png',a.width,max(1,4//a.jobs)) for f in todo]):
             if e: print('FAILED',e,file=sys.stderr)
     print('GRADED',a.folder,len(todo))

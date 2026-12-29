@@ -181,12 +181,13 @@ class Apex:
     def at(s,x,y,out=0):
         """Where pixel (x, y) of the portrait is in the world, moved out metres toward the viewer."""
         k=s.h.shape[0]/1254;return s.o.matrix_basis@Vector(((x/1254-.5)*s.size,-s.h[int(y*k),int(x*k)]*48*s.size/172-out,(1-y/1254)*s.size))
-    def move(s,t,heads=1,mane=1):
-        """Sways the four side heads and streams the mane and smoke at the edges; horns, crown and lion's face stay rigid."""
+    def move(s,t,heads=1,mane=1,stream=(0,0)):
+        """Sways the four side heads and streams the mane and smoke at the edges; horns, crown and lion's face stay rigid.
+        stream drags the edges sideways and up, as shares of the beast's size, when it flies."""
         d=s.o.data
         if not hasattr(s,'rest'): s.rest=np.empty(len(d.vertices)*3,np.float32);d.vertices.foreach_get('co',s.rest);s.rest=s.rest.reshape(-1,3)
         v=s.rest/s.size;x=v[:,0]+.5;y=1-v[:,2];o=np.zeros_like(v);bone=np.exp(-(((x-.5)/.25)**4+((y-.15)/.24)**4))
-        w=np.clip((np.hypot(x-.5,y-.5)-.27)/.2,0,1)**2*(1-bone)*.011*mane;p=2.4*t;o[:,0]=w*np.sin(19*y+7*x-p);o[:,2]=w*np.sin(17*x-6*y-1.3*p+2)
+        w=np.clip((np.hypot(x-.5,y-.5)-.27)/.2,0,1)**2*(1-bone)*.011*mane;p=2.4*t;o[:,0]=w*np.sin(19*y+7*x-p);o[:,2]=w*np.sin(17*x-6*y-1.3*p+2);g=(w*90/max(mane,.01))*(1+.35*np.sin(23*x+17*y-3*t));o[:,0]+=stream[0]*g;o[:,2]+=stream[1]*g
         for i,(a,b,r) in enumerate(((.18,.42,.15),(.87,.44,.13),(.21,.69,.12),(.84,.72,.13))):   # a turn about the neck, with a nod
             g=np.exp(-(((x-a)**2+(y-b)**2)/r**2)**2)*heads;q=.05*math.sin((.9+.13*i)*t+2.1*i);o[:,0]+=g*(q*(y-b)+.006*math.sin(1.1*t+i));o[:,2]+=g*(q*(x-.5)*.5+.007*math.sin(1.4*t+1.7*i));o[:,1]-=g*.02*math.sin(.8*t+1.3*i)
         d.vertices.foreach_set('co',((v+o)*s.size).ravel());d.update()
@@ -205,13 +206,6 @@ def brain_shape(path=None):
             co[i]=c*s*(1-.22*max(0,-c[2]))
         np.savez(path,co=co.astype(np.float32),ridge=rg.astype(np.float32),f=f.reshape(-1,3));bpy.data.objects.remove(o)
     d=np.load(path);return d['co'],d['ridge'],d['f']
-def lightning(way,r,rng,jag=1.0,forks=2):
-    """A jagged bolt through the points `way`, with side forks, as paths for tubes(); r is its half width."""
-    P=[]
-    for a,b in zip(way,way[1:]):
-        a,b=np.asarray(a,float),np.asarray(b,float);L=np.linalg.norm(b-a);x=np.linspace(0,1,19)[:,None];w=np.cumsum(rng.normal(0,.05*L*jag,(19,3)),0)/2;w-=w[:1];q=a+(b-a)*x+w-x*w[-1:];P.append((q,r))
-        for i in rng.integers(3,15,forks): y=np.linspace(0,1,9)[:,None];d=(b-a)*rng.uniform(.15,.4)+rng.normal(0,.13*L,3);w=np.cumsum(rng.normal(0,.03*L*jag,(9,3)),0)/2;P.append((q[i]+d*y+w-w[:1],r*.55*(1-y[:,0])+.02*r))
-    return P
 class Instinct:
     """The storm in the shape of a mind, 150 m wide, hanging at `centre`. animate(t) breathes, walks lightning from thought to
     thought and sways the tendrils; power scales all its light. reach: list of ground points (x, y) tendrils must touch;
