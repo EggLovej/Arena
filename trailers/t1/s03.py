@@ -9,6 +9,6 @@ def build(sc):
     d=desk(detail=[(-45,290,300,510),(735,300,1045,500)],detail_ppu=8)
     def frame(t):
         T=FROM+(TO-FROM)*t/DUR;i=next((i for i,c in enumerate(CUTS) if t<c[0]),4);end,(x,y),wide,close,clock=CUTS[i];start=CUTS[i-1][0] if i else 0;w=wide+(close-wide)*(t-start)/(end-start)
-        d.aim(x,y+20,(1.38,.8,.8,.7,.6)[i],1);d.play(T,clock_at=clock);z=w*.01*50/36;c=look(P(x,y+.01,z),P(x,y),50,roll=(-1)**i*(.5+.25*(t-start)));focus(d.on(x,y),2.8*min(1,2/z));d.dust(t,(*P(x,y)[:2],z*.45),(w*.009,w*.006,z*.5),count=90 if i else 45,radius=.0004*w**.5)
+        d.aim(x,y+20,(1.38,.8,.8,.7,.6)[i],1);d.play(T,clock_at=clock);z=w*.01*50/36;look(P(x,y+.01,z),P(x,y),50,roll=(-1)**i*(.5+.25*(t-start)));focus(d.on(x,y),2.8*min(1,2/z));d.dust(t,(*P(x,y)[:2],z*.45),(w*.009,w*.006,z*.5),count=90 if i else 45,radius=.0004*w**.5)
         return dict(vignette=.7+.06*i,middle=[.5,.5],exposure=(1.05,1,.93,.96,.84)[i])
     return frame

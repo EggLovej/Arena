@@ -1,6 +1,6 @@
 """0:26 Slow motion on the red circle at 83: an arrowhead of 10 leaves, then one of 68 comes straight at the camera, and 5 are left."""
 from desk import P,desk
-from scene import focus,look,path,shake,smooth
+from scene import focus,look,path,shake
 DUR=4;SIZE=(1920,1080);FORMAT='PNG'
 TEN,HUGE=1.0,2.3   # when they leave, match ticks 511 and 512
 def build(sc):
