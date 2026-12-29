@@ -22,7 +22,7 @@ def sea(kind,sectors,mats,shapes):
         out+=army(kind,np.concatenate(P),(s+.5)*2*math.pi/n+.25+math.pi*.78,mats,len(shapes),shapes=shapes)
     return out
 def build(sc):
-    page(road=False);ground=stone('trampled',.07,.46);r=np.r_[np.linspace(0,1.3*R,4),np.linspace(1.3*R,1.3*R+175,30)];a=np.arange(128)*2*np.pi/128;i=np.arange(len(r)*128).reshape(-1,128);j=np.roll(i,-1,1)
+    ground=stone('trampled',.07,.46);r=np.r_[np.linspace(0,1.3*R,4),np.linspace(1.3*R,1.3*R+175,30)];a=np.arange(128)*2*np.pi/128;i=np.arange(len(r)*128).reshape(-1,128);j=np.roll(i,-1,1)
     obj('rise',np.stack([np.outer(r,np.cos(a)),np.outer(r,np.sin(a)),np.outer(rise(r),0*a+1)],-1).reshape(-1,3),np.stack([i[:-1],i[1:],j[1:],j[:-1]],-1).reshape(-1,4),[ground],smooth=True)
     fort=Fortress(0,0,R,'blue',gate=math.radians(-62));fort.o.location.z=TOP;H=.34*R;flags=[]
     for k in range(17):   # banners down the wall between the towers and a ring of them round the spire, each with its angle
