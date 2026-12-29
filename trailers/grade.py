@@ -70,8 +70,9 @@ def grade(src,dst,W=1920):
     F=s['fog'];mist=(F['grey']+F['gap']*np.exp(-(off(g[0])/F['width'])**2)*min(1,g[2]/.6))[...,None]*np.array([1,.99,.97],np.float32);shine=sum(((.6*np.exp(-(off(a)/wa)**2-(e/we)**2))[...,None]*np.array(c,np.float32) for a,e,wa,we,*c in S['tints']),0*mist)
     w=np.clip(el/4,0,1);sky+=(mist+shine-sky)*(1-w*w*(3-2*w))[...,None]   # low down the sky sinks into the same mist as the far ground, so no line shows between them
     # --- fog: thickens with distance, hugs the ground, lit by the gap
-    # (a position is one sample: at edges it may be the empty sky's zero, so those take the nearest neighbour's distance)
-    solid=A[...,0]>.01;R=P-o;dist=np.linalg.norm(R,axis=-1);dist=np.where(solid&(P!=0).any(-1),dist,3e4);dist=np.where(A[...,0]<.98,cv2.erode(dist.astype(np.float32),np.ones((5,5),np.uint8)),dist);dist=1/blur(1/np.maximum(dist,.1).astype(np.float32),s['soft']*K) if s['soft'] else dist;z=o[2]+d[...,2]*dist
+    # (a position is one sample: at edges it may be the empty sky's zero, so those take the nearest neighbour's distance;
+    # thin things blurred by speed leave whole patches without one, which look farther around)
+    solid=A[...,0]>.01;R=P-o;dist=np.linalg.norm(R,axis=-1);dist=np.where(solid&(P!=0).any(-1),dist,3e4);dist=np.where(A[...,0]<.98,cv2.erode(dist.astype(np.float32),np.ones((5,5),np.uint8)),dist);q=round(W/60)|1;dist=np.where(solid&(dist>=3e4),cv2.erode(dist.astype(np.float32),np.ones((q,q),np.uint8)),dist);dist=1/blur(1/np.maximum(dist,.1).astype(np.float32),s['soft']*K) if s['soft'] else dist;z=o[2]+d[...,2]*dist
     h=F['height'];z0=max(0.,float(o[2]));z1=np.maximum(z,0);dz=np.where(np.abs(z1-z0)<.5,.5,z1-z0);avg=np.clip((np.exp(-z0/h)-np.exp(-(z0+dz)/h))*h/dz,0,1)
     tau=np.maximum(dist-F['start'],0)*F['density']*(F['floor']+F['low']*avg)
     for x,y,zz,r,am in s['clear']: tau=tau*(1-am*np.exp(-np.sum((o+d*dist[...,None]-np.array([x,y,zz]))**2,-1)/(r*r)))
