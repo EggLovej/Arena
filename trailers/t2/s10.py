@@ -36,7 +36,7 @@ def build(sc):
             k=t/2.4;o.location=(6-8*k,146-82*k,-62+66*k);o.rotation_euler=(math.radians(2+15*k),math.radians(-7+9*k),math.radians(6-10*k));o.scale=(1+.08*k,)*3;trail=np.array([0,55,-60.]);stream=(-.01,-.045)
             look((12-3*k,-112,16+3*k),(2-2*k,60,50+44*k),23);sh=shake(t,.25,5,1);sc.camera.location+=Vector(sh)
         elif cut==1:   # over its horns, into the storm
-            k=(t-2.4)/2;shade.location=(118-3*k,-272+34*k,2+18*k);shade.scale=(-1,1,1);shade.rotation_euler=(math.radians(-8),math.radians(3-6*k),0);o.matrix_basis=Matrix.LocRotScale(shade.location,shade.rotation_euler,shade.scale);trail=np.array([0,-30,-60.]);look((122-5*k,-395+10*k,166+6*k),(112,60,174-3*k),25-1.5*k)
+            k=(t-2.4)/2;shade.location=(118-3*k,-272+34*k,2+18*k);shade.scale=(-1,1,1);shade.rotation_euler=(math.radians(-8),math.radians(3-6*k),0);o.matrix_basis=Matrix.LocRotScale(shade.location,shade.rotation_euler,shade.scale);trail=np.array([0,-30,-60.]);look((122-5*k,-395+10*k,166+6*k),(112,60,174-3*k),24+13*k*k)
         else:   # from the side: they close, and meet
             k=(t-4.4)/1.6;u=k if k<1 else 1+.25*(1-math.exp(-4*(k-1)));o.location=(-140+84*u,20,26+46*u);o.rotation_euler=(math.radians(6),math.radians(-13+7*u),math.radians(24));o.scale=(1.02+.05*u,)*3;trail=np.array([-75,20,-42.]);stream=(-.075,-.045)
             look((-8+10*k,-330+22*k,118+8*k),(-14+24*k,0,140+8*k),keys(t,(4.4,25),(6,28)),roll=-3+3*k)
