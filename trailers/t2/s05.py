@@ -56,14 +56,6 @@ def group(make):
     """What make() returns, and the objects it adds, so that a picture can hide them."""
     old=set(bpy.data.objects);r=make();return r,[o for o in bpy.data.objects if o not in old]
 
-# --- a strip of the page that lifts in the wind
-def strip(t,m):
-    """A torn strip of the paper ground, still fast at one end, that the wind lifts and shakes."""
-    n,k,L=70,9,10.5;r=np.random.default_rng(4);u,v=np.meshgrid(np.linspace(0,1,n),np.linspace(-1,1,k),indexing='ij');lift=smooth(t,-1.2,2.4)*(1+.10*math.sin(1.7*t))
-    a=lift*np.clip(u/.10,0,1)*(1.0*np.exp(-3.2*u)+.02+(.18+.62*u)*np.sin(7.5*u-5.2*t));c=np.cumsum(np.cos(a),0)*L/n;z=np.cumsum(np.sin(a),0)*L/n;tw=lift*u**.5*(.75+.55*np.sin(4*u-3.1*t+1))
-    torn=np.stack([np.interp(np.linspace(0,1,n),np.linspace(0,1,n//2),r.uniform(.72,1.12,n//2)) for _ in range(2)],-1);w=.85*v*np.where(v<0,torn[:,:1],torn[:,1:])*(1-.55*np.clip((u-.8)/.2,0,1))
-    P=np.stack([c,w*np.cos(tw),np.maximum(z+w*np.sin(tw),.03)],-1).reshape(-1,3);i=np.arange(n*k).reshape(n,k);return mesh('strip',P,np.stack([i[:-1,:-1],i[1:,:-1],i[1:,1:],i[:-1,1:]],-1).reshape(-1,4),[m],smooth=True)
-
 def build(sc):
     coal=graphite('coal',.003,.032,.12)
     # 1: the armies
@@ -71,9 +63,8 @@ def build(sc):
         page();far_pencil();a=far_apex();b=Instinct();flags=[]
         for k in('red','blue'):
             p=ranks(k);near=(np.abs(p[:,0])<44)&(p[:,1]<46);m=army_materials(k);army(k,p[near],mats=m,variants=8,shapes=[soldiers.hero(k,m,'stand',i/8,i) for i in range(8)]);army(k,p[~near],mats=m,shapes=[soldiers.crowd(k,m,'stand',6)[i] for i in range(6)]);flags+=banners(k)
-        paper=mat('loose paper',(.80,.79,.77),.85,(1,.98,.95),.10);under=obj('under',[(.3,-.75,.012),(10.2,-.6,.012),(10.6,.3,.012),(.2,.8,.012)],np.array([[0,1,2,3]]),[graphite('under',.004,.03)]);f=link(bpy.data.objects.new('strip',strip(0,paper)));storm_light();return a,b,flags,f,paper,under
-    (apex,mind,flags,leaf,paper,under),A=group(plain);home=apex.o.matrix_basis.copy()
-    leaf.location=(-13,6,0);leaf.rotation_euler=(0,0,math.radians(-22));under.parent=leaf
+        storm_light();return a,b,flags
+    (apex,mind,flags),A=group(plain);home=apex.o.matrix_basis.copy()
     # 2 to 5: the watchers
     def strategic():
         w=Watcher('strategic',RIDGE[0],-2.2,24,keep='blue');ridge(RIDGE[0],60,lambda q:-1.2-.0016*q*q+4.0*math.exp(-(q/12)**2),2,coal);return w
@@ -84,7 +75,7 @@ def build(sc):
         for x,y in((-21,-8),(19,-13),(-15,-19),(24,3)): T=Matrix.Translation((RIDGE[2]+x,y,-4))@Matrix.Rotation(.012*x,4,'Y');b.lathe([(1.0,0),(.8,7),(1.15,7.4),(1.15,8.3),(.02,10.5)],7,0,tilt=T)
         link(bpy.data.objects.new('stakes',b.data('stakes',[m])));return w,c,m
     def atlas():
-        w=Watcher('atlas',RIDGE[3],-26,150,cut=.80,keep='blue',glow=.45);ridge(RIDGE[3],280,lambda q:12-.0009*q*q,5,coal).location.y=-34;x=RIDGE[3];fire=mat('future',(.02,.001,.001),.8,RED,0);n=Nodes(fire);co=n.add('TexCoord').outputs['Object'];s=n.add('TexNoise',Vector=co,Scale=.75,Detail=6).outputs[0];n.link(n.math('MULTIPLY',n.ramp(s,.46,.62,0,1),6),n.bsdf.inputs['Emission Strength']);f=[]
+        w=Watcher('atlas-clean' if os.path.exists(os.path.join(WORK,'atlas-clean.png')) else 'atlas',RIDGE[3],-26,150,cut=.80,keep='blue',glow=.45);ridge(RIDGE[3],280,lambda q:12-.0009*q*q,5,coal).location.y=-34;x=RIDGE[3];fire=mat('future',(.02,.001,.001),.8,RED,0);n=Nodes(fire);co=n.add('TexCoord').outputs['Object'];s=n.add('TexNoise',Vector=co,Scale=.75,Detail=6).outputs[0];n.link(n.math('MULTIPLY',n.ramp(s,.46,.62,0,1),6),n.bsdf.inputs['Emission Strength']);f=[]
         for px,py in((.50,.035),(.255,.375),(.117,.465),(.085,.63),(.337,.195),(.663,.195),(.92,.63),(.88,.465),(.745,.375)): q=obj('future',*balls([(0,0,0)],[1],24,16),[fire],smooth=True);f.append((q,Vector((x+(px-.5)*150,-20,-26+(1-py)*150))))
         return w,f
     (fox,B),(tort,C),((boar,links_o,iron),D),((giant,futures),E)=[group(q) for q in(strategic,careful,aggressive,atlas)]
@@ -98,7 +89,7 @@ def build(sc):
         if k==0:
             beat=sum(math.exp(-4.5*(t-b)) for b in BEATS if t>=b);mind.animate(t,.10*beat);apex.o.matrix_basis=home@Matrix.Diagonal((1+.004*math.sin(1.1*t),1+.05*math.sin(1.1*t),1+.007*math.sin(1.1*t),1));apex.eyes([22+16*beat]*6);apex.mane(.27+.08*beat)
             for f in flags: f.wave(t)
-            swap(leaf,strip(t,paper));p=path(t,(0,(1.6,-33,2.6)),(3.2,(.8,-23,3.0)),(6.5,(0,-13.5,4.6)));look(p,(0,path(t,(0,(70,)),(6.5,(100,)))[0],18.5),25)
+            p=path(t,(0,(1.6,-33,2.6)),(3.2,(.8,-23,3.0)),(6.5,(0,-13.5,4.6)));look(p,(0,path(t,(0,(70,)),(6.5,(100,)))[0],18.5),25)
             r=np.random.default_rng(1);drift=[[float((x+2.2*t+90)%180-90),float(y),.4,float(q),.004+.012*min(1,abs(x)/40),.62,.61,.60] for x,y,q in zip(r.uniform(-90,90,26),r.uniform(10,150,26),r.uniform(2,5,26))]
             return dict(puffs=dust_banks()+drift,clear=[[-168,345,85,95,.75],[166,350,100,95,.75]])
         u=t-CUTS[k-1];x=RIDGE[k-1];rn=np.random.default_rng(k)

@@ -52,8 +52,11 @@ def layers(path,W):
     C,P,E=get('Combined'),get('Position')[...,:3],get('Emi')[...,:3];H0,W0=C.shape[:2];H=round(H0*W/W0/2)*2
     if W!=W0: C=np.maximum(cv2.resize(C,(W,H),interpolation=cv2.INTER_CUBIC),0);P=cv2.resize(P,(W,H),interpolation=cv2.INTER_NEAREST);E=np.maximum(cv2.resize(E,(W,H),interpolation=cv2.INTER_LINEAR),0)
     return np.nan_to_num(C),np.nan_to_num(P),np.nan_to_num(E)
+def steady(A,W):
+    """The render's light is denoised but its cover (alpha) is not: calms the speckle where motion blur leaves wide half-covered areas."""
+    k=max(3,round(W/300)|1);half=cv2.blur(((A>.02)&(A<.98)).astype(np.float32),(k,k));w=np.clip((half-.32)/.2,0,1);return A+(cv2.GaussianBlur(A,(0,0),W/420)-A)*cv2.GaussianBlur(w,(0,0),W/960)
 def grade(src,dst,W=1920):
-    s=merge(DEFAULT,json.load(open(src[:-4]+'.json')));t=s['t'];C,P,E=layers(src,W);A=np.clip(C[...,3:],0,1);C=C[...,:3];H=A.shape[0];K=W/2048
+    s=merge(DEFAULT,json.load(open(src[:-4]+'.json')));t=s['t'];C,P,E=layers(src,W);A=steady(np.clip(C[...,3],0,1),W)[...,None];C=C[...,:3];H=A.shape[0];K=W/2048
     M=np.array(s['cam'],np.float32);o=M[:3,3];f=s['lens']/36;yy,xx=np.mgrid[0:H,0:W].astype(np.float32);u=(xx-W/2)/W;v=(yy-H/2)/W
     d=np.stack([u,-v,np.full_like(u,-f)],-1)@M[:3,:3].T;d/=np.linalg.norm(d,axis=-1,keepdims=True)
     az=np.degrees(np.arctan2(d[...,0],d[...,1]));el=np.degrees(np.arcsin(np.clip(d[...,2],-1,1)));off=lambda a:(az-a+180)%360-180
@@ -64,6 +67,8 @@ def grade(src,dst,W=1920):
     sky=S['base']+g[2]*gap+S['low']*low+S['clouds']*(.060*c1+.035*c2)*(1+1.2*g[2]*gap)*(.6+5*S['base']);lit=np.clip(c1-take(tile(21,9,rough=.98),px*2+wx*.016,py*2+wy*.016-.012),-1.5,1.5);sky+=S['clouds']*.05*lit*(.5+gap)-.16*np.clip((el-14)/18,0,1)*(S['base']<.3)
     sky=np.clip(sky,.012,1.3)[...,None]*np.array([1,.995,.975],np.float32)
     for a,e,wa,we,*c in S['tints']: sky+=(np.exp(-(off(a)/wa)**2-((el-e)/we)**2)*np.clip(.6+.35*c2,0,2))[...,None]*np.array(c,np.float32)
+    horizon=(S['base']+1.15*g[2]*np.exp(-(off(g[0])/g[1])**2)*(np.abs(off(g[0]))<120)+S['low'])[...,None]*np.array([1,.995,.975],np.float32)   # the sky's own light at the horizon
+    for a,e,wa,we,*c in S['tints']: horizon=horizon+(.6*np.exp(-(off(a)/wa)**2-(e/we)**2))[...,None]*np.array(c,np.float32)
     # --- fog: thickens with distance, hugs the ground, lit by the gap
     # (a position is one sample: at edges it may be the empty sky's zero, so those take the nearest neighbour's distance)
     F=s['fog'];solid=A[...,0]>.01;R=P-o;dist=np.linalg.norm(R,axis=-1);dist=np.where(solid&(P!=0).any(-1),dist,3e4);dist=np.where(A[...,0]<.98,cv2.erode(dist.astype(np.float32),np.ones((5,5),np.uint8)),dist);dist=1/blur(1/np.maximum(dist,.1).astype(np.float32),s['soft']*K) if s['soft'] else dist;z=o[2]+d[...,2]*dist
@@ -72,7 +77,7 @@ def grade(src,dst,W=1920):
     for x,y,zz,r,am in s['clear']: tau=tau*(1-am*np.exp(-np.sum((o+d*dist[...,None]-np.array([x,y,zz]))**2,-1)/(r*r)))
     fog=np.clip(1-np.exp(-tau),0,.96)
     if F['ceiling']: fog=np.clip(fog+.7*np.clip((z-F['ceiling']+55*c1)/420,0,1),0,.98)
-    fogc=(F['grey']+F['gap']*np.exp(-(off(g[0])/F['width'])**2)*min(1,g[2]/.6))[...,None]*np.array([1,.99,.97],np.float32);fog=(fog*solid)[...,None]
+    far=np.clip((dist-700)/2600,0,1);fog=fog+(1-fog)*far*far*(z<60);fogc=(F['grey']+F['gap']*np.exp(-(off(g[0])/F['width'])**2)*min(1,g[2]/.6))[...,None]*np.array([1,.99,.97],np.float32);fogc=fogc+(horizon-fogc)*(far*(z<60))[...,None];fog=(fog*solid)[...,None]
     img=np.where(A>1e-3,C/np.maximum(A,1e-3),0)*(1-fog)+fogc*fog;out=img*A;behind=sky*(1-A)   # things and sky stay apart until the dust is in, or edges would show a rim
     # --- glow from everything that shines, before the dust so the dust can hide it
     e=np.clip(E*A,0,9)*(1-.6*fog);e=e*(e.max(-1,keepdims=True)>.35);G=[(.22,1.6),(.16,5),(.12,18),(.10,60)];out=out+1.15*s['glow']*sum(w*blur(e,q*K) for w,q in G)
@@ -97,6 +102,7 @@ def grade(src,dst,W=1920):
     out=out*s['exposure'];x=np.clip(out,0,50);x=np.clip((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0,1)**(1/2.2);x=np.clip(x+.55*(x*x*(3-2*x)-x)-.012,0,1)
     # --- it is a drawing: only red and blue keep their colour, and the greys carry pencil strokes redrawn eight times a second
     l=(x@np.array([.3,.59,.11],np.float32))[...,None];sat=(x.max(-1)-x.min(-1))[...,None];x=l+(x-l)*np.clip(sat*7,.15,1.18)*s['chroma']
+    v_=np.clip(np.minimum(x[...,0],x[...,2])-x[...,1],0,1);b=np.clip(.5+(x[...,2]-x[...,0])/(2*v_+.04),0,1);x[...,0]-=.9*v_*b;x[...,2]-=.9*v_*(1-b)   # red light on blue is not violet here: the stronger one wins
     r=np.random.default_rng(int(t*8+1e-6));a=math.radians(-62);hs=2.6e-4/K;hat=take(strokes(),(xx*math.cos(a)+yy*math.sin(a))*hs*.05+r.random(),(-xx*math.sin(a)+yy*math.cos(a))*hs*3.8+r.random())[...,None]
     gr=cv2.GaussianBlur(np.random.default_rng(s['frame']+1).standard_normal((H,W)).astype(np.float32),(0,0),.6);gr/=gr.std();x=x+hat*((1-A)*.007+A*.003)*4*l*(1-l)*(1-np.clip(sat*3,0,.7))*s['hatch']+gr[...,None]*.008
     x*=1-s['vignette']*np.clip((u*1.55)**2+(v*2.2)**2,0,1)[...,None];x=x+(np.array([.96,.955,.94],np.float32)+gr[...,None]*.004-x)*s['white'];x=x*(1-s['dark'])
