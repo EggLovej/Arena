@@ -76,7 +76,7 @@ class Desk:
     def play(s,T,speed=1,clock=True,arrows=None,**what):
         """The recorded match at tick T: circles, clock, stamped captures, arrowheads (or the given ones, such as match.moved()).
         speed: match seconds that pass in a second of film."""
-        f=s.match.fleets(T) if arrows is None else arrows;s.ink(**{**dict(bases=s.match.at(T)['bases'],clock=s.match.clock(T) if clock else None,fleets=f,stamps=s.match.stamps(T,speed)),**what});s.arrows(f)
+        f=s.match.fleets(T) if arrows is None else arrows;s.ink(**{**dict(bases=s.match.at(T)['bases'],clock=clock if isinstance(clock,str) else s.match.clock(T) if clock else None,fleets=f,stamps=s.match.stamps(T,speed)),**what});s.arrows(f)
     # --- arrowheads
     def _arrowhead(s,own):
         q=Solid()
