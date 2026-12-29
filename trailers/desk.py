@@ -18,6 +18,7 @@ from desk_ink import FILL,HERE,Match,PAPER,Sheet,rgb
 U=.01;STILL_FSTOP=.8
 K=1.42                                          # arrowheads are this much larger than on the website
 THICK=.017;NOSE=17*U*K;LONG=29*U*K              # an arrowhead's thickness, how far its tip is from its middle, its length
+LEAN=.16                                        # the steepest slope at which one leans on the next
 X0,Y0,X1,Y1=PAPER;W,H=X1-X0,Y1-Y0
 WARM=(1,.77,.5)                                 # colour of the lamp's light
 def P(x,y,z=0): return x*U,-y*U,z
@@ -95,15 +96,17 @@ class Desk:
         return k,(18-k*front-9+k*back)/2*U*K
     def arrows(s,fleets):
         """Places a numbered arrowhead for each of match.fleets(T) (or dicts like them) and hides the rest. They rise out of the
-        ink of the circle they leave, sink into the one they reach, and lean on the one behind where they crowd."""
-        rise={f['key']:smooth(f['p']*s._seconds(f),0,.16)*smooth((1-f['p'])*s._seconds(f),0,.14) for f in fleets}
+        ink of the circle they leave, sink into the one they reach, lie on the one behind where they crowd, and keep to
+        the right when one comes the other way."""
+        rise={f['key']:smooth(f['p']*s._seconds(f),0,.16)*smooth((1-f['p'])*s._seconds(f),0,.14) for f in fleets};high={}
         for o,t in s.pool.values(): o.hide_render=t.hide_render=True
-        for f in fleets:   # each keeps its own object, which motion blur follows
+        for f in sorted(fleets,key=lambda f:-f['dep']):   # each keeps its own object, which motion blur follows
             if f['key'] not in s.pool: s.pool[f['key']]=link(bpy.data.objects.new('arrow',s.shape['red'])),link(bpy.data.objects.new('number',s._word(1)))
-            o,t=s.pool[f['key']];o.hide_render=t.hide_render=False;x,y,a=f['x'],f['y'],f['angle'];tilt=0
-            near=[(math.hypot(q['x']-x,q['y']-y)*U,rise[q['key']]) for q in fleets if q['owner']==f['owner'] and (q['a'],q['b'])==(f['a'],f['b']) and q['dep']>f['dep']]
-            if near: gap,up=min(near);tilt=math.asin(min(.5,THICK/max(gap,.02)))*(1-smooth(gap,LONG*.84,LONG*1.04))*up
-            c,v=math.cos(a),math.sin(a);tip,tail=s.height(x+c*17*K,y+v*17*K),s.height(x-c*12*K,y-v*12*K);z=max(s.height(x,y),(tip*12+tail*17)/29)+.006-.032*(1-rise[f['key']])
+            o,t=s.pool[f['key']];o.hide_render=t.hide_render=False;x,y,a=f['x'],f['y'],f['angle'];tilt=lift=0;gap=lambda q:math.hypot(q['x']-x,q['y']-y)*U
+            near=[(gap(q),q['key']) for q in fleets if q['owner']==f['owner'] and (q['a'],q['b'])==(f['a'],f['b']) and q['dep']>f['dep']]
+            if near: g,k=min(near);on=(1-smooth(g,LONG*.84,LONG*1.04))*rise[k];tilt=math.asin(min(LEAN,THICK/max(g,.02)))*on;lift=(max(0,THICK-LEAN*g)+high[k])*on
+            high[f['key']]=lift;side=11*K*max([(1-smooth(gap(q),LONG,LONG*2.2))*rise[q['key']] for q in fleets if (q['a'],q['b'])==(f['b'],f['a'])],default=0);x-=side*math.sin(a);y+=side*math.cos(a)
+            c,v=math.cos(a),math.sin(a);tip,tail=s.height(x+c*17*K,y+v*17*K),s.height(x-c*12*K,y-v*12*K);z=max(s.height(x,y),(tip*12+tail*17)/29)+.006+lift-.032*(1-rise[f['key']])
             M=Matrix.Translation(P(x,y,z))@Euler((0,0,-a+.03*math.sin(f['dep']*2.3))).to_matrix().to_4x4()@Matrix.Rotation(-math.atan2(tip-tail,LONG),4,'Y')@Matrix.Translation((NOSE,0,0))@Matrix.Rotation(tilt,4,'Y')@Matrix.Translation((-NOSE,0,0))
             if o.data!=s.shape[f['owner']]: o.data=s.shape[f['owner']]
             if t.data!=s._word(f['units']): t.data=s._word(f['units'])
