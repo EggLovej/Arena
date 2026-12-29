@@ -46,6 +46,6 @@ def build(sc):
             return dict(puffs=puffs,dark=float(t>=CUTS[0]),soft=14,fog=dict(start=3.6,density=1/11,floor=.4,low=1,height=2,grey=.36,gap=.6,width=30,ceiling=0),sky=dict(base=.22,gap=[15,30,.6],tints=[[60,6,30,8,0,.03,.13]]),exposure=1.1)
         u=t-CUTS[1];wide=keys(u,(0,0),(.05,0),(.17,1.5),(.45,1))+.10*math.sin(9*u)*smooth(u,.4,.6);z=30*u*u;a.o.matrix_basis=Matrix.Translation((BEAST,-z,-85+2*u))@Matrix.Rotation(.10+.05*u,4,'X');a.eyes([95*wide]*2+[70*wide]*4);a.mane(.02+.10*wide)
         q=np.array([BEAST,-270,4.])+shake(t,.25+1.2*math.exp(-6*u)*(u>.05),8);look(q,(BEAST,0,6),30)
-        return dict(glow=.4+1.5*wide,soft=6,fog=dict(density=0,ceiling=0),sky=dict(base=-.3,low=0,clouds=0,gap=[0,8,0],tints=[]),vignette=.8,hatch=.3,
+        return dict(glow=.4+1.5*wide,soft=6,fog=dict(density=0,ceiling=0,grey=.012),sky=dict(base=-.3,low=0,clouds=0,gap=[0,8,0],tints=[]),vignette=.8,hatch=.3,
             puffs=[[float(BEAST+x),-60.-z,float(-62+8*math.sin(x)),34.,.012,.10,.012,.008] for x in(-90,-45,0,45,90)])
     return frame

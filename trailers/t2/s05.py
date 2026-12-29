@@ -69,11 +69,11 @@ def build(sc):
     def strategic():
         w=Watcher('strategic',RIDGE[0],-2.2,24,keep='blue');ridge(RIDGE[0],60,lambda q:-1.2-.0016*q*q+4.0*math.exp(-(q/12)**2),2,coal);return w
     def careful():
-        w=Watcher('careful',RIDGE[1],-32,110,cut=.68,gone=((.67,.555),(.845,.46)));ridge(RIDGE[1],240,lambda q:4-.0006*q*q+13*math.exp(-((q-29)/19)**2),3,coal).location.y=-20;r=np.random.default_rng(2);q=r.uniform(-120,120,70);q=q[np.abs(q)>16];m=army_materials('blue');army('blue',np.stack([RIDGE[1]+q,0*q-46-r.uniform(0,16,len(q)),0*q-8.5],-1),mats=m);return w
+        w=Watcher('careful',RIDGE[1],-32,110,cut=.68,gone=((.67,.555),(.845,.46)));ridge(RIDGE[1],240,lambda q:4-.0006*q*q+13*math.exp(-((q-31)/23)**2),3,coal).location.y=-20;return w
     def aggressive():
         w=Watcher('aggressive',RIDGE[2],-7,34,cut=.86,keep='red',glow=.12);ridge(RIDGE[2],80,lambda q:-.4-.0012*q*q,4,coal);c=link(bpy.data.objects.new('chain',bpy.data.meshes.new('chain')));m=mat('iron',(.09,.09,.095),.32,Metallic=.7);b=Solid()
         for x,y in((-21,-8),(19,-13),(-15,-19),(24,3)): T=Matrix.Translation((RIDGE[2]+x,y,-4))@Matrix.Rotation(.012*x,4,'Y');b.lathe([(1.0,0),(.8,7),(1.15,7.4),(1.15,8.3),(.02,10.5)],7,0,tilt=T)
-        link(bpy.data.objects.new('stakes',b.data('stakes',[m])));return w,c,m
+        link(bpy.data.objects.new('stakes',b.data('stakes',[coal])));return w,c,m
     def atlas():
         w=Watcher('atlas-clean' if os.path.exists(os.path.join(WORK,'atlas-clean.png')) else 'atlas',RIDGE[3],-26,150,cut=.80,keep='blue',glow=.45);ridge(RIDGE[3],280,lambda q:12-.0009*q*q,5,coal).location.y=-34;x=RIDGE[3];fire=mat('future',(.02,.001,.001),.8,RED,0);n=Nodes(fire);co=n.add('TexCoord').outputs['Object'];s=n.add('TexNoise',Vector=co,Scale=.75,Detail=6).outputs[0];n.link(n.math('MULTIPLY',n.ramp(s,.46,.62,0,1),6),n.bsdf.inputs['Emission Strength']);f=[]
         for px,py in((.50,.035),(.255,.375),(.117,.465),(.085,.63),(.337,.195),(.663,.195),(.92,.63),(.88,.465),(.745,.375)): q=obj('future',*balls([(0,0,0)],[1],24,16),[fire],smooth=True);f.append((q,Vector((x+(px-.5)*150,-20,-26+(1-py)*150))))

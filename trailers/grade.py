@@ -67,17 +67,17 @@ def grade(src,dst,W=1920):
     sky=S['base']+g[2]*gap+S['low']*low+S['clouds']*(.060*c1+.035*c2)*(1+1.2*g[2]*gap)*(.6+5*S['base']);lit=np.clip(c1-take(tile(21,9,rough=.98),px*2+wx*.016,py*2+wy*.016-.012),-1.5,1.5);sky+=S['clouds']*.05*lit*(.5+gap)-.16*np.clip((el-14)/18,0,1)*(S['base']<.3)
     sky=np.clip(sky,.012,1.3)[...,None]*np.array([1,.995,.975],np.float32)
     for a,e,wa,we,*c in S['tints']: sky+=(np.exp(-(off(a)/wa)**2-((el-e)/we)**2)*np.clip(.6+.35*c2,0,2))[...,None]*np.array(c,np.float32)
-    horizon=(S['base']+1.15*g[2]*np.exp(-(off(g[0])/g[1])**2)*(np.abs(off(g[0]))<120)+S['low'])[...,None]*np.array([1,.995,.975],np.float32)   # the sky's own light at the horizon
-    for a,e,wa,we,*c in S['tints']: horizon=horizon+(.6*np.exp(-(off(a)/wa)**2-(e/we)**2))[...,None]*np.array(c,np.float32)
+    F=s['fog'];mist=(F['grey']+F['gap']*np.exp(-(off(g[0])/F['width'])**2)*min(1,g[2]/.6))[...,None]*np.array([1,.99,.97],np.float32);shine=sum(((.6*np.exp(-(off(a)/wa)**2-(e/we)**2))[...,None]*np.array(c,np.float32) for a,e,wa,we,*c in S['tints']),0*mist)
+    w=np.clip(el/4,0,1);sky+=(mist+shine-sky)*(1-w*w*(3-2*w))[...,None]   # low down the sky sinks into the same mist as the far ground, so no line shows between them
     # --- fog: thickens with distance, hugs the ground, lit by the gap
     # (a position is one sample: at edges it may be the empty sky's zero, so those take the nearest neighbour's distance)
-    F=s['fog'];solid=A[...,0]>.01;R=P-o;dist=np.linalg.norm(R,axis=-1);dist=np.where(solid&(P!=0).any(-1),dist,3e4);dist=np.where(A[...,0]<.98,cv2.erode(dist.astype(np.float32),np.ones((5,5),np.uint8)),dist);dist=1/blur(1/np.maximum(dist,.1).astype(np.float32),s['soft']*K) if s['soft'] else dist;z=o[2]+d[...,2]*dist
+    solid=A[...,0]>.01;R=P-o;dist=np.linalg.norm(R,axis=-1);dist=np.where(solid&(P!=0).any(-1),dist,3e4);dist=np.where(A[...,0]<.98,cv2.erode(dist.astype(np.float32),np.ones((5,5),np.uint8)),dist);dist=1/blur(1/np.maximum(dist,.1).astype(np.float32),s['soft']*K) if s['soft'] else dist;z=o[2]+d[...,2]*dist
     h=F['height'];z0=max(0.,float(o[2]));z1=np.maximum(z,0);dz=np.where(np.abs(z1-z0)<.5,.5,z1-z0);avg=np.clip((np.exp(-z0/h)-np.exp(-(z0+dz)/h))*h/dz,0,1)
     tau=np.maximum(dist-F['start'],0)*F['density']*(F['floor']+F['low']*avg)
     for x,y,zz,r,am in s['clear']: tau=tau*(1-am*np.exp(-np.sum((o+d*dist[...,None]-np.array([x,y,zz]))**2,-1)/(r*r)))
     fog=np.clip(1-np.exp(-tau),0,.96)
     if F['ceiling']: fog=np.clip(fog+.7*np.clip((z-F['ceiling']+55*c1)/420,0,1),0,.98)
-    far=np.clip((dist-700)/2600,0,1);fog=fog+(1-fog)*far*far*(z<60);fogc=(F['grey']+F['gap']*np.exp(-(off(g[0])/F['width'])**2)*min(1,g[2]/.6))[...,None]*np.array([1,.99,.97],np.float32);fogc=fogc+(horizon-fogc)*(far*(z<60))[...,None];fog=(fog*solid)[...,None]
+    far=np.clip((dist-700)/2600,0,1);fog=((fog+(1-fog)*far*far*(z<60))*solid)[...,None];fogc=mist+shine*(np.clip((dist-100)/900,0,1)*(z<60))[...,None]
     img=np.where(A>1e-3,C/np.maximum(A,1e-3),0)*(1-fog)+fogc*fog;out=img*A;behind=sky*(1-A)   # things and sky stay apart until the dust is in, or edges would show a rim
     # --- glow from everything that shines, before the dust so the dust can hide it
     e=np.clip(E*A,0,9)*(1-.6*fog);e=e*(e.max(-1,keepdims=True)>.35);G=[(.22,1.6),(.16,5),(.12,18),(.10,60)];out=out+1.15*s['glow']*sum(w*blur(e,q*K) for w,q in G)
