@@ -72,16 +72,9 @@ def gates():
             if q.z<.3: a*=.3;q.z=.3
             o.matrix_basis=Matrix.Translation(q)@Matrix.Rotation(a,4,axis)@Matrix.Scale(size if t>=0 or size==1 else .01,4)
     return blow
-def trails(motion,t,n=22,back=.5):
-    """Light left in the air behind Apex's eyes over the last `back` seconds. motion(t) is the beast's matrix."""
-    P=[];h=np.linspace(0,1,n)
-    for x,y in EYES[:4]:
-        q=Vector(((x/1254-.5)*172,-34,(1-y/1254)*172));line=np.array([motion(t-back*a)@q+Vector((0,-6*a,0)) for a in h]);line[:,2]+=9*h*h;P.append((line,1.0*(1-h)**1.5+.02))
-    return mesh('trail',*tubes(P,6),[TRAIL],smooth=True)
 
 def build(sc):
-    global TRAIL
-    page();mats=army_materials('red');set_glow(mats[2],3.2);TRAIL=mat('trail',(0,0,0),1,RED,3.5)
+    page();mats=army_materials('red');set_glow(mats[2],3.2)
     far=soldiers.crowd('red',mats,'run',24);near=[soldiers.hero('red',mats,'run',i/24,i%3) for i in range(24)]
     # 1: the gates
     blow,G=group(gates);wedge=lambda x:-.25*np.abs(x)
@@ -110,9 +103,9 @@ def build(sc):
     pour,F=group(flood);pen,P=group(far_pencil);pen.matrix_basis=Matrix.Translation((0,FLOOD+500,0))@pen.matrix_basis;F+=P
     # 4: Apex among them
     def beast():
-        a=Apex(step=3);b=runners(field(15000,300,1.7,2.6,12,lambda x:9*np.sin(x/9)+6*np.sin(x/3.7))+[0,BEAST+48,0],far,12);p=field(90,44,2.7,3.6,13,lambda x:-.35*np.abs(x))+[0,BEAST+100,0];c=runners(p[np.abs(p[:,0]-6.5)>4],near,13);e=link(bpy.data.objects.new('trails',bpy.data.meshes.new('trails')))
-        light('AREA',(120,BEAST+190,200),(0,BEAST,70),9e5,(1,.98,.95),size=70);light('POINT',(-30,BEAST+60,20),(0,0,0),3e5,RED,shadow_soft_size=20);return a,b,c,e
-    (apex,b4,c4,tr),B=group(beast)
+        a=Apex(step=3);b=runners(field(15000,300,1.7,2.6,12,lambda x:9*np.sin(x/9)+6*np.sin(x/3.7))+[0,BEAST+48,0],far,12);p=field(90,44,2.7,3.6,13,lambda x:-.35*np.abs(x))+[0,BEAST+100,0];c=runners(p[np.abs(p[:,0]-6.5)>4],near,13)
+        light('AREA',(120,BEAST+190,200),(0,BEAST,70),9e5,(1,.98,.95),size=70);light('POINT',(-30,BEAST+60,20),(0,0,0),3e5,RED,shadow_soft_size=20);return a,b,c
+    (apex,b4,c4),B=group(beast)
     light('SUN',(300,-900,330),(0,0,0),2.4,(1,.985,.96),angle=.05);light('SUN',(400,700,500),(0,0,0),1.2,angle=.3);sky_light((.80,.82,.86),.10)
     def motion(t):
         """Apex at a gallop: up, over, down hard, the head thrown forward with each bound."""
@@ -138,7 +131,7 @@ def build(sc):
             u=t-CUTS[1];d=46*u;pour(t,d);p=np.array([-58+24*u,FLOOD-330+d+62*u,keys(u,(0,62),(1.75,11))])+shake(t,.30+.25*u,9,3);look(p,(14,FLOOD+40+d+30*u,keys(u,(0,-4),(1.7,14))),23,roll=7-7*u)   # a dive from high up to just over the spears
             edge=[[float(x),float(FLOOD+d+4+24*math.sin(x/21+1)+14*math.sin(x/7.3)-.016*x*x+4*math.sin(5*t+x)),3.,float(6+2.5*math.sin(x*3.3)),.10,.17,.15,.145] for x in range(-85,86,7)]
             return dict(puffs=edge+dust(t,40,10,(0,FLOOD+d-150,4),(80,105,3),15,.035,(.12,.040,.034),(0,-9,5),2.2),fog=dict(start=120,density=1/900,grey=.14,gap=.45,ceiling=0),sky=dict(base=.06,low=.16,gap=[-4,15,.6],tints=[[34,5,22,9,0,.03,.14],[-42,8,24,12,.10,.004,.002]]),exposure=1.05)
-        u=t-CUTS[2];M=motion(t);apex.o.matrix_basis=M;flare=1+.5*math.sin(2*math.pi*1.25*u+1);apex.eyes([70*flare]*2+[45*flare]*4);apex.mane(.34+.12*flare);b4(t,30*u);c4(t,14*u);swap(tr,trails(motion,t))
+        u=t-CUTS[2];M=motion(t);apex.o.matrix_basis=M;flare=1+.5*math.sin(2*math.pi*1.25*u+1);apex.eyes([70*flare]*2+[45*flare]*4);apex.mane(.34+.12*flare);b4(t,30*u);c4(t,14*u)
         p=np.array([9-5*u,BEAST+118+4*u,1.5+.3*u])+shake(t,.35+.5*max(0,math.sin(2*math.pi*1.25*u))**6,10,4);look(p,(0,BEAST,20+44*smooth(u,.2,2)),23,roll=2*math.sin(2.5*u))
         y=M.translation.y;puffs=dust(t,40,14,(0,y+30,3),(110,16,6),19,.045,(.13,.034,.028),(0,16,12),1.5)+dust(t,34,15,(0,BEAST+48+14*u,1),(60,30,1),4,.06,(.24,.13,.12),(0,-5,4),1.2)+dust(t,12,16,(0,y+44,26),(80,8,12),18,.02,(.10,.03,.026),(0,10,14),1.3)
         return dict(puffs=puffs,glow=1.35,fog=dict(start=60,density=1/1500,grey=.12,gap=.4,ceiling=0),sky=dict(base=.07,low=.16,gap=[186,20,.55],tints=[[165,14,16,12,.14,.006,.003],[204,10,12,10,.10,.004,.002]]),exposure=1.15,soft=10)
