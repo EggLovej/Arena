@@ -2,7 +2,7 @@
 import math
 import numpy as np
 from mathutils import Matrix,Vector
-from desk import K,P,THICK,U,desk
+from desk import K,THICK,U,desk
 from scene import focus,look,path,shake,smooth
 from t1.hits import Drops,Dust,envelope,pieces,recorded,rimmed
 DUR=5;SIZE=(1920,1080);FORMAT='PNG';BLUR=True

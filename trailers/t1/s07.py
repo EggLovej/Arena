@@ -1,6 +1,6 @@
 """0:35 The match at its real speed, in cuts on the drum: arrowheads crowd the right side, and three circles turn red in half a second."""
 from desk import P,desk
-from scene import focus,look,shake,smooth
+from scene import focus,look,shake
 from t1.hits import Drops,Dust,envelope,recorded
 import numpy as np
 DUR=5;SIZE=(1920,1080);FORMAT='PNG';BLUR=True

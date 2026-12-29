@@ -2,7 +2,7 @@
 import math
 import numpy as np
 from desk import P,desk
-from scene import focus,look,path,shake,smooth
+from scene import focus,look,shake
 from t1.hits import Drops,Dust,recorded,envelope
 DUR=5;SIZE=(1920,1080);FORMAT='PNG';BLUR=True
 HOME='blue_post'

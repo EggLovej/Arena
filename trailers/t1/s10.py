@@ -1,9 +1,9 @@
 """0:50 The lamp clicks off. In the moonlight a pencil nobody holds writes GRAPHITE on a blank part of the paper."""
 import math
-import bpy,numpy as np
+import bpy
 from mathutils import Vector
 from desk import P,desk,switch
-from scene import Nodes,Solid,focus,keys,light,link,look,mat,path,shake,smooth
+from scene import Nodes,Solid,focus,keys,light,link,look,mat,shake,smooth
 from t1.writing import PAD,WIDTH,picture
 DUR=5;SIZE=(1920,1080);FORMAT='PNG'
 X,Y,TALL=262,455,37.5   # map position of the foot of the G, height of a letter in map units
@@ -27,8 +27,8 @@ def build(sc):
     mid=X+TALL*WIDTH/2;d=desk(detail=(mid-172,340,mid+172,540),detail_ppu=7);d.ink(bases={},names=(0,0),labels=0,pencil={});now=pencilled();now.node.outputs[0].default_value=0
     target=P(mid,Y-TALL/2);at=(target[0]-1.9,target[1]+7.6,6.4);moon=light('SPOT',at,target,1,(.55,.72,1),spot_size=1.2,spot_blend=.3,shadow_soft_size=.16);window(at,target)
     def frame(t):
-        now.node.outputs[0].default_value=t;d.lamp(.2*switch(t,off=0),room=.06+.16*smooth(t,0,3));moon.data.energy=keys(t,(0,500),(1.0,1500),(3.4,4200),(5,4600))
-        k=smooth(t,-1,6);d.dust(t,(target[0],target[1]-.6,1.3),(3.5,2,1.4),60,.004)
+        now.node.outputs[0].default_value=t;d.lamp(.2*switch(t,off=0),room=.06+.16*smooth(t,0,3));moon.data.energy=keys(t,(0,500),(1.0,1600),(3.2,5600),(5,6600))
+        k=smooth(t,-1,6)
         far=4.75-.55*k;e=math.radians(60);c=Vector((target[0]-.10+.12*k,target[1]-.05,0));look(c+far*Vector((0,-math.cos(e),math.sin(e)))+Vector(shake(t,.002,3,2)),c,50,-1.2+.6*k);focus(d.on(mid,Y-TALL/2),2.8)
         return dict(vignette=.75,middle=[.5,.47])
     return frame
