@@ -27,7 +27,7 @@ def cliffs(y0,y1,x,h,seed):
     """Low broken cliffs on both sides of the road, x metres from its middle."""
     r=np.random.default_rng(seed);m=stone('cliff',.05,.30);n=int((y1-y0)/3);ys=np.linspace(y0,y1,n);rows=[(0,0),(.4,.35),(.2,.7),(1.4,1),(9,1.12),(30,1.05),(70,0)]
     for s in(-1,1):
-        top=h*(1+.45*np.sin(ys/17+s)+.3*np.sin(ys/6.1)+r.uniform(-.3,.3,n));out=x+2.5*np.sin(ys/11+2*s)+r.uniform(-1.4,1.4,n);V=np.concatenate([np.stack([s*(out+a*(1+.0*ys)+r.uniform(-.8,.8,n)*(b>0)),ys,top*b],-1) for a,b in rows])
+        top=h*(1+.45*np.sin(ys/17+s)+.3*np.sin(ys/6.1)+r.uniform(-.3,.3,n));out=x+2.5*np.sin(ys/11+2*s)+r.uniform(-1.4,1.4,n);V=np.concatenate([np.stack([s*(out+a+r.uniform(-.8,.8,n)*(b>0)),ys,top*b],-1) for a,b in rows])
         i=np.arange(len(rows)*n).reshape(len(rows),n);F=np.stack([i[:-1,:-1],i[:-1,1:],i[1:,1:],i[1:,:-1]],-1).reshape(-1,4);obj('cliff',V,F if s<0 else F[:,::-1],[m])
 def dust(t,n,seed,centre,spread,size,density,colour,drift=(0,0,3),life=1.6):
     """n puffs that rise, swell and thin out again and again round centre."""
@@ -46,7 +46,7 @@ def gates():
         for k in range(5): q=Vector((s*(W+6.5+math.cos(k*1.3)*5.5),-3+math.sin(k*1.3)*5.5,H*1.62*.9));b.limb(q,q+Vector((s*(2+k%3),2,9+3*(k%2))),.7,.02,1,5)   # iron thorns
     n=18
     for i in range(n):   # the arch
-        a,c=math.pi*i/n,math.pi*(i+1)/n;P=lambda q,z:Vector((R*math.cos(q),z,H-W+R*math.sin(q)*1.0))
+        a,c=math.pi*i/n,math.pi*(i+1)/n;P=lambda q,z:Vector((R*math.cos(q),z,H-W+R*math.sin(q)))
         for R0,R1,z,m in((W,W*1.16,.6,1),(W*1.17,W*1.2,.7,2)):
             k=len(b.v)
             for q in(a,c):
@@ -82,7 +82,7 @@ def trails(motion,t,n=22,back=.5):
 def build(sc):
     global TRAIL
     page();mats=army_materials('red');set_glow(mats[2],3.2);TRAIL=mat('trail',(0,0,0),1,RED,3.5)
-    far=soldiers.crowd('red',mats,'run',24);near=[soldiers.hero('red',mats,'run',i/24,i%3) for i in range(24)];r=np.random.default_rng(8)
+    far=soldiers.crowd('red',mats,'run',24);near=[soldiers.hero('red',mats,'run',i/24,i%3) for i in range(24)]
     # 1: the gates
     blow,G=group(gates);wedge=lambda x:-.25*np.abs(x)
     def host():
@@ -91,7 +91,7 @@ def build(sc):
     out,H=group(host);G+=H
     # 2: the race
     def race():
-        cliffs(RACE-900,RACE+500,24,8,5);side=field(2600,40,1.45,2.3,5);side[:,0]*=1;a=runners(side+[0,RACE-4,0],far,5)
+        cliffs(RACE-900,RACE+500,24,8,5);side=field(2600,40,1.45,2.3,5);a=runners(side+[0,RACE-4,0],far,5)
         p=np.array([[-2.2,2.6],[.6,1.2],[-4.6,.2],[2.8,-.8],[-1.2,-2.2],[-6.8,-1.6],[4.9,-3.4],[1.4,-4.6],[-3.6,-5],[-8.6,-4.4],[7.4,-6],[-.6,-7.6],[3.4,-8],[-5.8,-8.4],[-10.6,-7],[9.6,-9]]);b=runners(np.c_[p,0*p[:,0]]+[0,RACE,0],near,7)
         fl=[Banner(x,y,h,1.9,3.8,'red',i,wind=2.6,heading=.25) for i,(x,y,h) in enumerate(((-7.6,-6,6.2),(4.6,-9,6.6),(-13,-15,7),(10,-19,7.4),(-3,-24,7.6),(15,-30,7.8),(-17,-34,8)))];home=[f.root.location.y+RACE for f in fl]
         def move(t,d):

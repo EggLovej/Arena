@@ -15,7 +15,7 @@ def bend(a,b,l1,l2,way):
 def stride(p):
     """Where a running foot is at phase p: forward, up, and how far its toes point down."""
     p%=1
-    if p<.3: return .62-STRIDE*p,.0,.25*smooth(p,.18,.3)
+    if p<.3: return .62-STRIDE*p,0,.25*smooth(p,.18,.3)
     s=(p-.3)/.7;return -.73+1.35*smooth(s,.08,.95),.62*math.sin(math.pi*s**.75)**1.3,.9*(1-smooth(s,.25,.8))-.15*smooth(s,.7,1)
 class Skeleton:
     def __init__(s,pose,p):
@@ -30,7 +30,7 @@ class Skeleton:
         s.head=s.torso@Matrix.Translation((.015,0,.665))@turn(-yaw,'Z')@turn(-lean*(.95 if pose!='rise' else .4),'Y')
         s.legs=[]
         for side,(x,z,toe) in zip((-1,1),feet):
-            hip=s.pelvis@V((0,side*.115,0));ankle=V((x,side*(.10 if pose=='run' else .17),.085+z+.16*math.sin(toe)));knee,ankle=bend(hip,ankle,.52,.50,V((1,side*.22,.1)));s.legs.append((hip,knee,ankle,turn(side*(.0 if pose=='run' else .22),'Z')@turn(toe,'Y')))
+            hip=s.pelvis@V((0,side*.115,0));ankle=V((x,side*(.10 if pose=='run' else .17),.085+z+.16*math.sin(toe)));knee,ankle=bend(hip,ankle,.52,.50,V((1,side*.22,.1)));s.legs.append((hip,knee,ankle,turn(side*(0 if pose=='run' else .22),'Z')@turn(toe,'Y')))
         if level:
             d=V((1,.05,.10 if pose=='run' else .02)).normalized();r=s.torso@V((-.27,-.36,.22))+d*s.pull;l=r+d*.62;s.butt=r-d*1.45;s.dir=d
         else:
@@ -108,7 +108,7 @@ def knight(b,k,r,fine):
     x=lambda y:.152-1.6*y*y-.35*abs(y)   # the visor's plan: a blunt wedge
     if fine:
         ys=(-.105,-.055,0,.055,.105)
-        for z0,z1,o0,o1 in((.182,.30,.006,-.035),(.01,.158,-.045,.012)): b.sheet([[H@V((x(y)+o1,y,z1+.03*(z0>.17)*(y==0))) for y in ys],[H@V((x(y)+(o0 if z0>.17 else o0),y,z0+.0*y)) for y in ys]],1)
+        for z0,z1,o0,o1 in((.182,.30,.006,-.035),(.01,.158,-.045,.012)): b.sheet([[H@V((x(y)+o1,y,z1+.03*(z0>.17)*(y==0))) for y in ys],[H@V((x(y)+o0,y,z0)) for y in ys]],1)
         b.sheet([[H@V((x(y)-.004,y*.96,.181+.25*abs(y)*.5)) for y in ys],[H@V((x(y)-.004,y*.96,.163+.25*abs(y)*.5)) for y in ys]],2)   # the slit
         b.spike(H@V((.15,0,.17)),H@V((.16,0,-.02)),.018,1);b.spike(H@V((.02,0,.33)),H@V((-.10,0,.66)),.04,1)
         for side in(-1,1):
@@ -136,7 +136,6 @@ def glass(b,k,r,fine):
         if fine:
             d=(hand-elbow).normalized();out=V((0,(-1,1)[i],0));b.bone(hand-d*.03,hand+d*.09,[(0,.018),(.4,.036),(1,.012)],5,1);b.spike(elbow+d*.05+out*.03,elbow-d*.20+out*.05,.030,1);b.bone(elbow-V((0,.025,0)),elbow+V((0,.025,0)),[(0,.01),(.5,.024),(1,.01)],6,2)
     if fine:
-        up=T.to_3x3()@V((0,0,1))
         for side in(-1,1):
             for i in range(4): b.bone(T@V((-.01-.02*i,side*(.13+.02*i),.66-.05*i)),T@V((-.06-.035*i,side*(.40-.005*i),.76-.12*i)),[(0,.012),(.45,.072-.006*i),(1,.002)],4,1 if i%2==0 else 0,sq=(1,.38))   # blades over the shoulders
             for i in range(3): b.bone(T@V((.135-.02*i,side*.025,.30-.055*i)),T@V((.06,side*(.17-.02*i),.40-.075*i)),[(0,.006),(.5,.028),(1,.003)],4,1)   # ribs round the heart
@@ -161,7 +160,7 @@ def rise(b,p,r):
     """Pulls the pieces of a finished body apart: each flies up from the ground to its place, the lowest first."""
     ends=b.starts[1:]+[len(b.v)];up=Vector((0,0,1))
     for i,e in zip(b.starts,ends):
-        c=sum((q for q in b.v[i:e]),Vector())/(e-i);h=min(1,c.z/2.6);s=smooth(p,.62*h,.62*h+.30);a=r.uniform(0,6.28);far=r.uniform(.2,.9);ground=Vector((c.x*.4+far*math.cos(a),c.y*.4+far*math.sin(a),-.25));R=Matrix.Rotation((1-s)*r.uniform(-4,4),4,Vector(r.normal(size=3)))
+        c=sum(b.v[i:e],Vector())/(e-i);h=min(1,c.z/2.6);s=smooth(p,.62*h,.62*h+.30);a=r.uniform(0,6.28);far=r.uniform(.2,.9);ground=Vector((c.x*.4+far*math.cos(a),c.y*.4+far*math.sin(a),-.25));R=Matrix.Rotation((1-s)*r.uniform(-4,4),4,Vector(r.normal(size=3)))
         at=ground.lerp(c,s)+up*.5*math.sin(math.pi*s)*far;size=max(.02,s**.6)
         for j in range(i,e): b.v[j]=at+(R@(b.v[j]-c))*size
     for _ in range(70):   # loose splinters that burst from the ground and are drawn in

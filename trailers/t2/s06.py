@@ -26,7 +26,7 @@ def slit(lines,s,lift,m):
 def build(sc):
     page(False);mats=army_materials('blue');mats[0].node_tree.nodes['Principled BSDF'].inputs['Roughness'].default_value=.35;one=link(bpy.data.objects.new('one',soldiers.hero('blue',mats,'slide',0)));one.rotation_euler=(0,0,math.pi);r=np.random.default_rng(6)
     pts=np.array([[i*1.7+(j%2)*.1,j*1.35+(.0 if i else 0),0] for i in range(14) for j in range(-16,17) if (i,j)!=(0,0)],float)+np.r_['1',r.normal(0,.05,(461,2)),np.zeros((461,1))]
-    rank=army('blue',pts,mats=mats,variants=5,shapes=[soldiers.hero('blue',mats,'stand',.2*i,i) for i in range(5)])
+    army('blue',pts,mats=mats,variants=5,shapes=[soldiers.hero('blue',mats,'stand',.2*i,i) for i in range(5)])
     gap=link(bpy.data.objects.new('crack',bpy.data.meshes.new('crack')));ink=[mat('void',(.001,.001,.001),1),mat('edge',(.86,.85,.83),.9)];lines=crack()
     chips=[]
     for i in range(70):   # flakes of paper thrown up along the crack
