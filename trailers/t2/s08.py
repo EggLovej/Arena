@@ -1,7 +1,7 @@
 """Shot 8 (0:57 to 1:05): the clash, in four pictures with black cards between them: two waves of runners burst on each
 other; the same from inside; lightning runs down three canyon roads; three fortresses turn red in one heartbeat."""
 from world import *
-from soldiers import crowd,hero
+from soldiers import STRIDE,crowd,hero
 from t2.blows import *
 DUR,BLUR,CUTS=8,True,(1.5,2,3.5,4,5.5,6)
 MELEE,VALLEY=np.array([0,2000,0.]),np.array([0,5000,0.])   # where the second picture and the last two stand
@@ -36,7 +36,7 @@ def waves(shapes):
     def move(t,debris):
         for s,kind,parents in sides:
             for i,p in enumerate(parents):
-                m=(pick==i)&(hit>t);swap(p,mesh('points',np.stack([mid[m]+s*x[m],y[m],0*y[m]],-1),np.zeros((0,3),int),[]));p.location.x=-s*PACE*(t-.05);p.children[0].data=shapes[kind][int(t*PACE/4.5*16+i*5)%16]
+                m=(pick==i)&(hit>t);swap(p,mesh('points',np.stack([mid[m]+s*x[m],y[m],0*y[m]],-1),np.zeros((0,3),int),[]));p.location.x=-s*PACE*(t-.05);p.children[0].data=shapes[kind][int(t*PACE/STRIDE*16+i*5)%16]
         black,blue,puffs=[],[],[]
         for i in np.flatnonzero(hit<=t):
             a=t-hit[i];at=np.array([mid[i],y[i],1.15]);m=90 if y[i]<8 else 30;black.append(burst(i,at-[.4,0,0],[4.5,-1,1],a,m,3.6));blue.append(burst(i+999,at+[.4,0,0],[-4.5,-1,1],a,m,3.6))
@@ -72,7 +72,7 @@ def melee(shapes,mats):
         debris.show(black,blue);return puffs,kick
     return move
 
-def valley(shapes,sc):
+def valley():
     """Three canyon roads that end at three fortresses, soldiers in and around them. Returns run(t) for the lightning and fall(t)."""
     gx=np.r_[-4000,np.linspace(-330,330,265),4000];gy=np.r_[-4000,np.linspace(-440,330,309),6000];X,Y=np.meshgrid(gx,gy);far=lambda x,y:np.sqrt(np.min([(x[...,None]-q[:,0])**2+(y[...,None]-q[:,1])**2 for q in ROADS],(0,-1)))
     D=far(X,Y)+1.6*np.sin(X/5.1+Y/9)+1.2*np.sin(Y/4.3-X/7);k=np.clip((D-6)/3.2,0,1);k=k*k*(3-2*k);Z=-11*(1-k)+1.6*np.exp(-((D-11)/2.6)**2)+.35*np.sin(X/13)*np.sin(Y/11);i=np.arange(X.size).reshape(X.shape)
@@ -120,7 +120,7 @@ def valley(shapes,sc):
 
 def build(sc):
     plain,P=group(lambda:page(road=False));mats={k:army_materials(k) for k in('red','blue')};shapes={k:[hero(k,mats[k],'run',i/16,i%3) for i in range(16)] for k in mats}
-    debris,E=group(Debris);clash,A=group(lambda:waves(shapes));inside,B=group(lambda:melee(shapes,mats));(run,fall),C=group(lambda:valley(shapes,sc))
+    debris,E=group(Debris);clash,A=group(lambda:waves(shapes));inside,B=group(lambda:melee(shapes,mats));(run,fall),C=group(valley)
     sun=light('SUN',(60,1000,330),(0,0,0),3.4,(1,.985,.96),angle=.05);fill=light('SUN',(-500,-700,420),(0,0,0),.55,angle=.3);every=set(P+E+A+B+C)
     def show(*groups):
         on={o for g in groups for o in g}
