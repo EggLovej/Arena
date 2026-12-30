@@ -52,7 +52,7 @@ def play(network, engine, matches, looks):
     for _ in range(looks):
         look = network.look(tensors(network.inputs(engine, positions)))
         start = tensors(launches(engine, positions, network.orders))
-        routes, units = (part.numpy() for part in draw(network, look, start, generator=generator))
+        routes, units = (part.numpy() for part in draw(network, look, start, generator=generator)[:2])
         played.append((positions.copy(), routes, units))
         engine.play(positions, routes, units)
     return played
@@ -131,6 +131,34 @@ class NetworkTests(unittest.TestCase):
                     alone, _ = measure(network, look, start, routes.masked_fill(others, -1), units)
                     torch.testing.assert_close(alone[..., player], together[..., player])
 
+    def test_a_lesson_is_the_same_in_a_batch(self):
+        """Whatever the values of players who are out say, and the bases a smaller map doesn't have."""
+
+        for network, _ in map(build, NETWORKS):
+            parts, inputs, start, *_ = self.busy_looks(network)
+            players, random = start["players"], torch.Generator().manual_seed(0)
+            size = max(len(engine.growth) for engine, _ in parts)
+            results = 2 * torch.rand(players.shape, generator=random) - 1
+            owners = torch.randint(-1, 3, (len(players), size, 2), generator=random)
+            sizes = [(len(engine.players), len(engine.growth)) for engine, positions in parts for _ in positions]
+            for row, (_, bases) in enumerate(sizes):
+                owners[row, bases:] = -1
+            look = network.look(inputs)
+            values, wrong = network.value(look), network.lesson(look, players, results, owners)
+            wrong.sum().backward()
+            self.assertTrue(all(torch.isfinite(weight.grad).all() for weight in network.parameters() if weight.grad is not None))
+            row = 0
+            for engine, positions in parts:
+                for position in np.split(positions, len(positions)):
+                    count, bases = sizes[row]
+                    here = slice(row, row + 1)
+                    alone = network.look(tensors(network.inputs(engine, position)))
+                    known = (players[here, :count], results[here, :count], owners[here, :bases])
+                    still_in = players[row, :count]
+                    torch.testing.assert_close(network.value(alone)[0][still_in], values[row, :count][still_in], rtol=1e-4, atol=1e-4)
+                    torch.testing.assert_close(network.lesson(alone, *known), wrong[here], rtol=1e-4, atol=1e-4)
+                    row += 1
+
     def test_orders_are_drawn_as_often_as_measured(self):
         """In PyTorch and in numpy: the ten lists a player draws most often, against their probabilities.
         That is up to the shared code, so one network is enough."""
@@ -143,7 +171,7 @@ class NetworkTests(unittest.TestCase):
         )
         with torch.no_grad():
             look = network.look(inputs)
-            routes, units = draw(network, look, start, generator=torch.Generator().manual_seed(0))
+            routes, units, _ = draw(network, look, start, generator=torch.Generator().manual_seed(0))
             chance = measure(network, look, start, routes, units)[0][..., 0].sum(dim=1).exp().tolist()
         lists = [
             tuple((route, amount) for route, amount in zip(*rows) if route >= 0)

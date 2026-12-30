@@ -61,6 +61,7 @@ from ml.map_generator import generate_map
 from ml.models import PolicyValueModel, build_model, name_of
 from ml.play.inference import BufferShape, InferenceServer, LocalInference, RemoteInference, Request
 from ml.play.players import keeps_memory, load_player
+from ml.play.workers import worker_context
 
 
 WAIT = -1  # stored in place of a source, target, and amount when the choice was to wait
@@ -325,7 +326,7 @@ class RolloutPool:
         # worker's positions in batches there (see ml/play/inference.py). Without one, each
         # worker runs its own copy of the models on its CPU core.
         self.inference_device = inference_device
-        self._pool = multiprocessing.get_context("spawn").Pool(self.workers, initializer=_prepare_worker)
+        self._pool = worker_context().Pool(self.workers)
         self._manager = None  # started on first use, for reporting finished games (see ``play``)
 
     def play(
@@ -559,11 +560,6 @@ class _RunningGame:
         ]
         timed_out = not self.game.is_finished()
         return GameRecord(self.matchup, self.game.winner(), self.game.tick, timed_out, results, self.actions, trajectories)
-
-
-def _prepare_worker() -> None:
-    # One thread per worker; the workers themselves already use every core.
-    torch.set_num_threads(1)
 
 
 def _play_in_worker(job) -> list[GameRecord]:

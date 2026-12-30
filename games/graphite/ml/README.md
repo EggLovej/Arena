@@ -104,6 +104,21 @@ All of them share the rest:
   than the base has left, and ends at the first wait. It also measures how likely given orders were.
 - `play/order_agent.py` plays the network in a match. It always uses the network's numpy copy, and
   `engine.c` for the inputs.
+- `training/all_seats.py` trains the network by playing itself in every seat, and `ml evaluate` plays the
+  files it saves like any other checkpoint. (`ml compare` rates only runs of the two older trainers.)
+
+```bash
+.venv/bin/python -m ml train all_seats --run first --model NAME --updates 2000 --ramp 1:5:1 401:5:2 801:5:5
+.venv/bin/python -m ml evaluate --candidate "network:ml/runs/first/latest.pt?temperature=0.2" --opponents beast_ai
+```
+
+`NAME` is the network's folder. Its matches never stop: where one ends, another begins, and after every
+128 looks at each of 1,024 of them the network learns. The ramp starts with one order after each look
+(every 5 ticks), allows two from update 401 on and five from 801 on. A run saves the running average of
+its weights, which is also what plays. A network also learns to foresee who holds each base 30 s later,
+which takes recordings longer than that: one that looks every tick wants `--matches 256 --looks 512`. The
+metrics count the seconds of playing and learning, so `--updates 1 --evaluation-maps 0` measures the
+speed of a machine.
 
 A network is a folder, `networks/<name>/`, listed in `tests/test_networks.py`: the test it has to
 pass. `tests/example_network.py` is the smallest one, to start from. Two others have not been trained yet:
@@ -141,7 +156,7 @@ Wherever a player is named (evaluate, compare, a trainer's opponents, `ml beast`
 
 | Command | What it does | Example |
 |---|---|---|
-| `train` | Train a network: `imitation` or `selfplay` | `-m ml train selfplay --run demo --init random` |
+| `train` | Train a network: `imitation`, `selfplay` or `all_seats` | `-m ml train selfplay --run demo --init random` |
 | `tensorboard` | Training curves in TensorBoard, in the browser: several runs in one chart, smoothing, log scale, x-axis by round or hours (reads the runs' logs only) | `-m ml tensorboard --run free_scratch --run free_old_entropy` |
 | `evaluate` | Play a player against opponents on fresh maps (`--players 2 3 4`: with more players too, the opponent in every other seat) | `-m ml evaluate --candidate ml/runs/latest.pt --skip-generated 30` |
 | `compare` | Rate the saved rounds of several runs on one scale (live board while it plays) | `-m ml compare --name a_vs_b --run "a/seed 0=ml/runs/a" --run "b/seed 0=ml/runs/b" --rounds 0 50 100` |
@@ -161,7 +176,7 @@ looks.py                    what a network that answers for every player at once
 models/                     the playing network and its checkpoints
 networks/                   the networks that answer for every player at once
 play/                       networks as players: names, agents (PyTorch and numpy), rollouts, inference, Beast
-training/                   trainers (imitation, selfplay), what they share, and their charts
+training/                   trainers (imitation, selfplay, all_seats), what they share, and their charts
 evaluation/                 evaluate and compare
 tests/                      one test file per module
 runs/                       one folder per run (settings, metrics, every 50th round); git ignores it

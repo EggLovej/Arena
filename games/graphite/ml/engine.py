@@ -90,7 +90,7 @@ class Engine:
         )
         self.growth = np.array([base.production_rate for base in definition.bases]) * SECONDS_PER_TICK
         self.limit = round((definition.time_limit or MATCH_SECONDS) / SECONDS_PER_TICK)
-        assert self.limit < 2**15, "a fleet's landing tick has 16 bits"
+        assert self.limit + ring <= 2**15, "a fleet's landing tick has 16 bits"
         # The map's arrays, which C reads where they are.
         self._arrays = (self.growth, *self.routes.T.copy(), self.flight)
         sizes = (bases, len(self.routes), players, ring, self.limit, self.position.itemsize)

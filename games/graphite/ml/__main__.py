@@ -15,7 +15,7 @@ import sys
 
 # command name -> (module, one line for the list)
 COMMANDS = {
-    "train": ("ml.training.train", "Train a network: imitation or selfplay"),
+    "train": ("ml.training.train", "Train a network: imitation, selfplay or all_seats"),
     "tensorboard": ("ml.training.board", "Training curves of one or several runs in TensorBoard, in the browser"),
     "evaluate": ("ml.evaluation.evaluate", "Play a player against opponents on fresh maps"),
     "compare": ("ml.evaluation.compare", "Rate the saved rounds of runs against each other"),

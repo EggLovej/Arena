@@ -79,10 +79,7 @@ def save_checkpoint(
     history: list[dict] | None = None,
     training_state: dict | None = None,
 ) -> Path:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     contents = {
-        "format_version": FORMAT_VERSION,
         "model_name": name_of(model),
         "model_config": asdict(model.config),
         "weights": {name: weight.detach().cpu() for name, weight in model.state_dict().items()},
@@ -90,9 +87,15 @@ def save_checkpoint(
         "training_state": training_state,
         "encoding": _current_encoding(),
     }
+    return write_checkpoint(path, contents)
+
+
+def write_checkpoint(path: str | Path, contents: dict) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     # Write beside the target, then swap it in, so an interrupted save never leaves half a file.
     temporary = path.with_name(path.name + ".tmp")
-    torch.save(contents, temporary)
+    torch.save({"format_version": FORMAT_VERSION, **contents}, temporary)
     temporary.replace(path)
     return path
 
