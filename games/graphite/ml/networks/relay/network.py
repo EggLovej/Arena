@@ -135,10 +135,13 @@ class Layer(nn.Module):
         bases = bases + self.after_routes(torch.cat((heard.sum(dim=2), heard.amax(dim=2)), dim=2))
 
         # A player adds up what their own bases report, and hears of the other players. Their bases then hear
-        # of the player, and neutral ones of the average player still in. The norm keeps that step the same
-        # size on every map: the sum of 100 bases would otherwise drown what a base knows of its surroundings.
+        # of the player, and neutral ones of the average player still in. On a large map the plain sum of
+        # 100 bases would drown the player's own numbers, such as the clock, and then what each base knows
+        # of its surroundings. So it is divided by the root of their count, which hides a single base less
+        # than an average does, and what the bases hear is normalised.
         holds, living = inputs["holds"], inputs["living"][..., None]
-        reports = holds.transpose(1, 2) @ self.report(self.norm_before_players(bases))
+        held = holds.sum(dim=1)[..., None].clamp(min=1)
+        reports = holds.transpose(1, 2) @ self.report(self.norm_before_players(bases)) / held.sqrt()
         known = self.player_norm(players) * living
         others = known.sum(dim=1, keepdim=True) - known
         players = players + self.player_thinking(torch.cat((known, reports, others), dim=2))

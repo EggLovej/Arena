@@ -47,9 +47,10 @@ class NumpyNetwork(NumpyLayers):
 
         holds, living = inputs["holds"], inputs["living"][:, None]
         reports = self.linear(f"{name}.report", self.layer_norm(f"{name}.norm_before_players", bases))
+        reports = multiply(holds.T, reports) / np.sqrt(np.maximum(holds.sum(axis=0), 1))[:, None]
         known = self.layer_norm(f"{name}.player_norm", players) * living
         others = known.sum(axis=0) - known
-        heard = np.concatenate((known, multiply(holds.T, reports), others), axis=1)
+        heard = np.concatenate((known, reports, others), axis=1)
         players = players + self.two_layers(f"{name}.player_thinking", heard)
         known = self.layer_norm(f"{name}.player_norm", players) * living
         average = known.sum(axis=0) / max(living.sum(), 1)
