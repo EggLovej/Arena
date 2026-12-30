@@ -71,19 +71,16 @@ def on_grid(curves: Tensor, most: Tensor, size: int) -> Tensor:
     """Probabilities of sending 1, 2, ..., ``size`` units, for each route: [..., size].
 
     Amounts above a route's ``most`` get 0. Where ``most`` is larger than ``size``,
-    the last cell holds everything from ``size`` up. A route with nothing to send (where the
-    choice was to wait) has it all on 1, which is not used.
-
-    Learning works out such a table for every usable route, so unlike ``log_probability`` this takes plain
-    differences of areas. They are off by about 1e-7, and need a tenth of the time.
+    the last cell holds everything from ``size`` up.
     """
 
-    edges = torch.arange(size + 1, device=curves.device, dtype=curves.dtype) + 0.5
-    log_weight, centre, width = curves[..., None].unbind(dim=-2)
-    below = (log_weight.exp() * torch.sigmoid((edges - centre) / width)).sum(dim=-2)
-    # Everything below 1.5 is 1, and everything above most - 1/2 is most.
-    below = torch.where(edges < most[..., None].clamp(max=size), below, 1.0) * (edges > 1)
-    return below.diff(dim=-1).clamp(min=0)
+    units = torch.arange(1, size + 1, device=curves.device, dtype=curves.dtype)
+    units = units.expand(*most.shape, size)
+    log_weight, centre, width = curves.unbind(dim=-1)
+    capped = most.clamp(max=size)[..., None, None]
+    per_curve = _log_area(units[..., None], centre[..., None, :], width[..., None, :], capped)
+    probability = torch.logsumexp(log_weight[..., None, :] + per_curve, dim=-1).exp()
+    return probability * (units <= most[..., None])
 
 
 def entropy(curves: Tensor, most: Tensor) -> Tensor:
@@ -105,7 +102,7 @@ def entropy(curves: Tensor, most: Tensor) -> Tensor:
         # The padding repeats the group's first route and counts for nothing.
         index = torch.cat((index, index[:1].expand(padded_length(count) - count)))
         real = torch.arange(len(index), device=index.device) < count
-        probability = on_grid(curves[index], most[index], size)
+        probability = _areas_on_grid(curves[index], most[index], size)
         per_route = -(probability * torch.log(probability.clamp(min=1e-30))).sum(dim=-1)
         result = result.index_add(0, index, per_route * real)
     return result
@@ -139,9 +136,10 @@ def sample_sharpened(curves: Tensor, most: Tensor, power: float, generator: torc
     """
 
     size = int(max(most.max().item(), 1))
-    probability = on_grid(curves, most, size)
-    # The likeliest amount gets 1, or a high power could leave nothing to draw from.
-    probability = (probability / probability.amax(dim=-1, keepdim=True)) ** power
+    probability = on_grid(curves, most, size) ** power
+    # A route with nothing to send (where the choice was to wait) still needs something to
+    # draw from; its amount is not used.
+    probability[..., 0] += (probability.sum(dim=-1) == 0).to(probability.dtype)
     drawn = torch.multinomial(probability.reshape(-1, size), num_samples=1, generator=generator)
     return drawn.reshape(most.shape) + 1
 
@@ -167,6 +165,22 @@ def starting_biases(curves: int = CURVES) -> Tensor:
     ]
     places += [places[1]] * max(0, curves - len(places))
     return torch.tensor(places[:curves])
+
+
+def _areas_on_grid(curves: Tensor, most: Tensor, size: int) -> Tensor:
+    """``on_grid`` for the entropy, which learning works out for every usable route.
+
+    It takes a tenth of the time, as plain differences of the area up to each amount. They are off by
+    about 1e-7, so draws keep to ``on_grid``: a bot has to play the same moves again.
+    """
+
+    edges = torch.arange(size + 1, device=curves.device, dtype=curves.dtype) + 0.5
+    log_weight, centre, width = curves[..., None].unbind(dim=-2)
+    weight = log_weight.exp()
+    below = (weight * torch.sigmoid((edges - centre) / width)).sum(dim=-2)
+    # Everything below 1.5 is 1, and everything above most - 1/2 is most.
+    below = torch.where(edges < most[..., None].clamp(max=size), below, weight.sum(dim=-2)) * (edges > 1)
+    return below.diff(dim=-1).clamp(min=0)
 
 
 def _log_area(units: Tensor, centre: Tensor, width: Tensor, most: Tensor) -> Tensor:
