@@ -20,7 +20,6 @@ From the game directory:
 """
 
 import argparse
-import itertools
 import os
 import statistics
 import sys
@@ -29,6 +28,8 @@ import zlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from multiprocessing import Pool
+
+import numpy as np
 
 from game import Game
 from game_types import MATCH_SECONDS, PLAYERS, MapDefinition
@@ -272,34 +273,33 @@ def play_match(
 
 
 def placements(game: Game, knocked_out: dict[int, int]) -> dict[int, float]:
-    """Every player's result, evenly spaced from +1 for first place to -1 for last.
+    """``rank`` for one game. ``knocked_out`` holds the tick each player who is out went out."""
 
-    The last player standing comes first. Knocked-out players come last, the later out the
-    higher; ``knocked_out`` holds the tick each went out. Players still in at the time limit
-    come before them: in a 1v1 they share both places, a draw worth 0 as on the leaderboard;
-    with more players they are ranked by production, so waiting for the clock does not pay.
-    Players level on a rank share its places.
-    """
-
-    living = game.living_players()
     production = dict.fromkeys(game.players, 0.0)
     for base in game.bases.values():
         if base.owner in production:
             production[base.owner] += base.production_rate
+    fell = [knocked_out.get(player, 0) for player in game.players]
+    ranked = rank(np.array([fell]), np.array([list(production.values())]))
+    return dict(zip(game.players, ranked[0].tolist()))
 
-    def standing(player: int) -> tuple:
-        if player in living:
-            return (1, production[player] if len(game.players) > 2 else 0.0)
-        return (0, knocked_out[player])
 
-    order = sorted(game.players, key=standing, reverse=True)
-    last = len(order) - 1
-    results, place = {}, 0
-    for _, level in itertools.groupby(order, key=standing):
-        level = list(level)
-        results.update(dict.fromkeys(level, 1 - (2 * place + len(level) - 1) / last))
-        place += len(level)
-    return results
+def rank(fell: np.ndarray, production: np.ndarray) -> np.ndarray:
+    """Every player's result, evenly spaced from +1 for first place to -1 for last: [matches, players],
+    as are the tick each was knocked out, 0 for whoever is still in, and what their bases produce.
+
+    The last player standing comes first. Knocked-out players come last, the later out the
+    higher. Players still in at the time limit come before them: in a 1v1 they share both
+    places, a draw worth 0 as on the leaderboard; with more players they are ranked by
+    production, so waiting for the clock does not pay. Players level on a rank share its places.
+    """
+
+    last = fell.shape[1] - 1
+    # Above every tick. Rounded, because the same bases can add up differently in another order.
+    still_in = 1e6 + (production.round(6) if last > 1 else 0)
+    standing = np.where(fell == 0, still_in, fell)
+    other, own = standing[:, None], standing[:, :, None]
+    return 1 - (2 * (other > own).sum(axis=2) + (other == own).sum(axis=2) - 1) / last
 
 
 def _prepare_worker() -> None:

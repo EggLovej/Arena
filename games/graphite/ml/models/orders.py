@@ -23,20 +23,23 @@ def draw(
     greedy: bool = False,
     generator: torch.Generator | None = None,
     temperature: float = 1.0,
-) -> tuple[Tensor, Tensor]:
-    """Every player's orders, drawn one after another as ``policy.choose`` draws a move.
-    ``launches`` is what ``ml.looks.launches`` returned for the same positions as ``look``."""
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Every player's orders, drawn one after another as ``policy.choose`` draws a move, and the
+    log-probability of each as ``measure`` gives it. ``launches`` is what ``ml.looks.launches``
+    returned for the same positions as ``look``."""
 
     lists = _Lists(network, look, launches)
     looks, players = lists.open.shape
     routes = torch.full((looks, network.ticks, players), -1, device=lists.open.device)
-    units = torch.zeros_like(routes)
+    units, chances = torch.zeros_like(routes), []
     for order in range(network.orders):
-        column, amount = policy.choose(lists.next_output(order), greedy, generator, temperature)
+        output = lists.next_output(order)
+        column, amount = policy.choose(output, greedy, generator, temperature)
+        chances.append(policy.log_probability(output, column, amount).view(looks, players))
         routes[:, order] = column.view(looks, players) - 1
         units[:, order] = amount.view(looks, players)
         lists.add(routes[:, order], units[:, order])
-    return routes, units
+    return routes, units, torch.stack(chances, dim=1)
 
 
 def measure(network, look, launches: dict[str, Tensor], routes: Tensor, units: Tensor) -> tuple[Tensor, Tensor]:

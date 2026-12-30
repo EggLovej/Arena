@@ -11,7 +11,9 @@ Every trainer reports through a ``RunLog``, so every run looks the same::
 
 ``ml/runs/latest.pt`` is also kept pointing at the newest model of the most
 recent run. That is the file the game's "Neural AI" plays, so a match started
-while training is running shows the current state.
+while training is running shows the current state. (``all_seats`` trains other
+networks. It keeps a numbered file per evaluation, no best.pt, and leaves the
+file of "Neural AI" alone.)
 
 Metric names look like ``group/name``; ``ml tensorboard`` draws one section of charts per group.
 """

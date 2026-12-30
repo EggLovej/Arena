@@ -112,10 +112,10 @@ class NeuralAgentTests(unittest.TestCase):
         self.assertTrue(keeps_memory("atlas_clean_ai"))
         self.assertIsNot(fresh_ai("atlas_clean_ai"), fresh_ai("atlas_clean_ai"))
         self.assertIsNot(load_player("atlas_clean_ai"), load_player("atlas_clean_ai"))
-        # Plain AIs are shared, and names that are not AI files have no memory to keep.
+        # Plain AIs are shared, and most networks have no memory to keep.
         self.assertFalse(keeps_memory("strategic_ai"))
         self.assertIs(fresh_ai("strategic_ai"), fresh_ai("strategic_ai"))
-        self.assertFalse(keeps_memory("network:ml/runs/latest.pt"))
+        self.assertFalse(keeps_memory("network:checkpoints/beast_ai.pt"))
         self.assertFalse(keeps_memory("untrained"))
 
 

@@ -5,6 +5,7 @@ Run from the game directory:
     .venv/bin/python -m ml train imitation --run copy_the_teacher
     .venv/bin/python -m ml train selfplay --run from_scratch
     .venv/bin/python -m ml train selfplay --run from_teacher --init ml/runs/copy_the_teacher/best.pt
+    .venv/bin/python -m ml train all_seats --run all --model NAME
     .venv/bin/python -m ml train selfplay --help
 
 Every setting of a trainer is available as an option; ``--help`` lists them
@@ -17,6 +18,7 @@ import json
 from dataclasses import fields
 
 from ml.models import DEFAULT_MODEL, MODELS
+from ml.training.all_seats import AllSeatsSettings, train_all_seats
 from ml.training.imitation import ImitationSettings, train_imitation
 from ml.training.runlog import RUNS_DIRECTORY
 from ml.training.selfplay import SelfPlaySettings, train_selfplay
@@ -26,6 +28,7 @@ from ml.training.selfplay import SelfPlaySettings, train_selfplay
 TRAINERS = {
     "imitation": (ImitationSettings, train_imitation),
     "selfplay": (SelfPlaySettings, train_selfplay),
+    "all_seats": (AllSeatsSettings, train_all_seats),
 }
 
 
@@ -36,9 +39,14 @@ def parse_args():
         command = commands.add_parser(name)
         command.add_argument("--run", required=True, help="Name of the folder in ml/runs/ to write to")
         command.add_argument("--init", default="random", help='"random" (the default) or the path of a checkpoint')
-        command.add_argument("--model", default=DEFAULT_MODEL, choices=sorted(MODELS), help="Used with --init random")
+        if name == "all_seats":
+            command.add_argument("--model", help="A folder in ml/networks/, used with --init random")
+        else:
+            command.add_argument(
+                "--model", default=DEFAULT_MODEL, choices=sorted(MODELS), help="Used with --init random"
+            )
         command.add_argument("--overwrite", action="store_true", help="Replace an existing run of the same name")
-        if name == "selfplay":
+        if name != "imitation":
             command.add_argument(
                 "--resume",
                 action="store_true",
@@ -56,7 +64,7 @@ def parse_args():
             option = "--" + setting.name.replace("_", "-")
             if isinstance(setting.default, tuple):
                 # A list of names, or of numbers (``players``).
-                kind = type(setting.default[0])
+                kind = type(setting.default[0]) if setting.default else str
                 shown = "default: " + " ".join(map(str, setting.default))
                 metavar = "N" if kind is int else "NAME"
                 settings.add_argument(option, nargs="+", type=kind, default=list(setting.default), metavar=metavar, help=shown)

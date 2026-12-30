@@ -38,9 +38,16 @@ class Network(nn.Module):
         super().__init__()
         self.wait = nn.Linear(1, 1)
         self.route = nn.Linear(7, 1 + CURVES * amounts.PARAMETERS)
+        self.placement = nn.Linear(1, 1)
 
     def look(self, inputs):
         return inputs
+
+    def value(self, look):
+        return torch.tanh(self.placement(torch.log1p(look["players"])[..., None])[..., 0])
+
+    def lesson(self, look, players, results, owners):
+        return ((self.value(look) - results) ** 2 * players).sum(dim=1) / players.sum(dim=1).clamp(min=1)
 
     def score(self, look, order, most, sent):
         goal = look["goal"]

@@ -8,9 +8,11 @@ its random weights), or a checkpoint at a chosen temperature,
 
 A network plays through ``NetworkAgent``: with PyTorch as
 ``NeuralAgent`` (ml/play/agent.py), without it as ``NumpyAgent``
-(ml/play/numpy_agent.py).
+(ml/play/numpy_agent.py). One that answers for every player at once
+(ml/looks.py) plays through ``OrderAgent`` (ml/play/order_agent.py).
 """
 
+import functools
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, fields
@@ -116,6 +118,10 @@ def load_player(name: str, greedy: bool = False, seed: int | None = None) -> Con
     checkpoints, ``untrained`` and ``network:`` players.
     """
 
+    if answers_for_every_player(name):
+        from ml.play.order_agent import OrderAgent
+
+        return network_player(NETWORK + name.removeprefix(NETWORK), OrderAgent, seed, greedy)
     if name.startswith(NETWORK):
         from ml.play.agent import NeuralAgent
 
@@ -139,13 +145,23 @@ def load_player(name: str, greedy: bool = False, seed: int | None = None) -> Con
 _models: dict = {}
 
 
-def keeps_memory(name: str) -> bool:
-    """Whether an AI in ais/ remembers things during a match, and so needs its own player per match.
+@functools.cache
+def answers_for_every_player(name: str) -> bool:
+    """Whether a player is a checkpoint of such a network, which says how often it looks at the board."""
 
-    Such an AI defines ``new_player()``, which returns a player with fresh
-    memory. Its plain ``choose_action`` is meant for one match at a time.
+    path = name.removeprefix(NETWORK).partition("?")[0]
+    return path.endswith(".pt") and "ticks" in read_checkpoint(game_path(path))
+
+
+def keeps_memory(name: str) -> bool:
+    """Whether a player remembers things during a match, and so needs its own player per match.
+
+    ``OrderAgent`` does, and so does an AI in ais/ that defines ``new_player()``, which returns a
+    player with fresh memory. Its plain ``choose_action`` is meant for one match at a time.
     """
 
+    if answers_for_every_player(name):
+        return True
     if name == UNTRAINED or not name.removesuffix(".py").isidentifier():
         return False
     choose_action = load_ai(name)
@@ -161,9 +177,9 @@ def fresh_ai(name: str) -> Controller:
     return choose_action
 
 
-def network_player(name: str, agent: type[NetworkAgent], seed: int | None = None, greedy: bool = False):
+def network_player(name: str, agent, seed: int | None = None, greedy: bool = False):
     """The player a ``network:PATH?key=value&...`` name stands for, played by ``agent``
-    (``NeuralAgent`` or ``NumpyAgent``): the path (see ``game_path``) with its ``NetworkSettings``,
+    (``NeuralAgent``, ``NumpyAgent`` or ``OrderAgent``): the path (see ``game_path``) with its ``NetworkSettings``,
     each value read as its setting's type."""
 
     if not name.startswith(NETWORK):

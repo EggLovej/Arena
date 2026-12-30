@@ -4,11 +4,16 @@ It plays the network's numpy copy everywhere, with or without PyTorch, so a bot 
 browser and outside it.
 """
 
+import functools
+import importlib
+from pathlib import Path
+
 import numpy as np
 
 from game_types import GameView, SendAction
 from ml.engine import Engine
 from ml.looks import launches
+from ml.play.numpy_checkpoint import read_checkpoint
 from ml.play.numpy_policy import ILLEGAL, NumpyOutput, choose
 
 
@@ -22,6 +27,12 @@ class OrderAgent:
         self.network = network
         self.how = {"greedy": greedy, "generator": np.random.default_rng(seed), "temperature": temperature}
         self.engine: Engine | None = None
+
+    @classmethod
+    def from_init(cls, init: str | Path, greedy: bool = False, seed: int | None = None, temperature: float = 1.0):
+        """Build from a checkpoint, as ``NetworkAgent.from_init`` does."""
+
+        return cls(load_network(init), greedy, seed, temperature)
 
     def choose_action(self, view: GameView) -> SendAction | None:
         if self.engine is None:
@@ -39,6 +50,17 @@ class OrderAgent:
         return SendAction(source.id, target.id, units) if source.owner == view.player_id and units else None
 
     __call__ = choose_action
+
+
+@functools.cache
+def load_network(checkpoint: str | Path):
+    """The numpy copy of a network that ml/training/all_seats.py saved, read once per process."""
+
+    saved = read_checkpoint(checkpoint)
+    network = importlib.import_module(f"ml.networks.{saved['model_name']}.numpy_network").NumpyNetwork
+    network = network(saved["weights"], **saved["model_config"])
+    network.ticks, network.orders = saved["ticks"], saved["orders"]
+    return network
 
 
 def draw(network, engine: Engine, position: np.ndarray, player: int, **how) -> list[tuple[int, int]]:

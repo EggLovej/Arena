@@ -2,13 +2,13 @@
 
 Such a network has a folder of its own, ml/networks/<name>/. Everything around it is shared: the rules
 (ml/engine.py), drawing and measuring its orders with PyTorch (ml/models/orders.py) and playing it in a
-match without PyTorch (ml/play/order_agent.py). The folder brings the network twice, as the PyTorch
-module that trains, ``Network(**config)``, and as the numpy copy that plays, ``NumpyNetwork(weights,
-**config)``. Both have
+match without PyTorch (ml/play/order_agent.py), and training it (ml/training/all_seats.py). The folder
+brings the network twice: in network.py as the PyTorch module that trains, ``Network(**config)``, and in
+numpy_network.py as the numpy copy that plays, ``NumpyNetwork(weights, **config)``. Both have
 
 - ``ticks``: how many ticks pass from one look to the next.
 - ``orders``: how many orders each player may give after a look, at most ``ticks``. One leaves on each
-  tick. Training can start with few and allow more later.
+  tick.
 - ``inputs(engine, positions)``: what the network reads, a dictionary of arrays with one row per
   position. ``stack`` fills them up with zeros, which must not change a score.
 - ``look(inputs)``: the work that all of a look's orders share, in any form.
@@ -16,6 +16,17 @@ module that trains, ``Network(**config)``, and as the numpy copy that plays, ``N
   order 0. For each route, [looks, routes], ``most`` is the units that can still be ordered along it (0:
   none may) and ``sent`` those that an earlier order of this look sends. A player's scores must not
   depend on what the others order.
+
+Training may change ``ticks`` and ``orders`` on the way, to begin with fewer decisions. For training, the
+PyTorch module also has
+
+- ``value(look)``: the placement each player can expect, [looks, players], from +1 for first to -1 for
+  last. Anything for players who are out.
+- ``lesson(look, players, results, owners)``: how wrong the look was about each position, [looks], in
+  everything the network learns besides its orders. ``players``, [looks, players], tells who is still
+  in, ``results``, [looks, players], what ``value`` should have said, and ``owners``, [looks, bases, 2],
+  who holds each base 10 and 30 s later, as player numbers: 0 for nobody, -1 where that isn't known or
+  a smaller map has no such base.
 
 ml/tests/test_networks.py is the test every such network has to pass, and ml/tests/example_network.py
 the smallest one that does.
