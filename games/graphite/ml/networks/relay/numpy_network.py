@@ -16,6 +16,8 @@ from ml.play.products import multiply
 
 
 class NumpyNetwork(NumpyLayers):
+    """The part of ``Network`` that plays."""
+
     ticks, orders = TICKS, ORDERS
     inputs = staticmethod(inputs)
 

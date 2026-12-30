@@ -24,13 +24,17 @@ VALUE_WEIGHT, FORECAST_WEIGHT = 0.5, 0.1  # next to the moves' own weight of 1 i
 
 @dataclass(frozen=True)
 class Look:
+    """What one look works out for every answer."""
+
     inputs: dict[str, Tensor]
-    routes: Tensor  # the finished descriptions: [looks, routes, ROUTE_WIDTH]
+    routes: Tensor  # finished descriptions, as the next two: [looks, routes, ROUTE_WIDTH]
     bases: Tensor  # [looks, bases, WIDTH]
     players: Tensor  # [looks, players, WIDTH]
 
 
 class Network(nn.Module):
+    """Relay: ``look`` describes the board, and the other methods read their answers from it (ml/looks.py)."""
+
     ticks, orders = TICKS, ORDERS
     inputs = staticmethod(inputs)
 

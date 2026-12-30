@@ -52,6 +52,18 @@ ROUTES_PER_BASE = 8
 
 
 def inputs(engine: Engine, positions: np.ndarray) -> dict[str, np.ndarray]:
+    """Everything Relay reads, one row per position:
+
+    - ``bases``, ``routes``, ``players``: the tables, [looks, rows, columns], with the columns named above.
+    - ``source``, ``target``, [looks, routes]: the bases each route joins.
+    - ``incoming``, [looks, bases, ROUTES_PER_BASE or more]: the routes that lead to each base, counted from
+      1. The rest of the row is 0, at least once.
+    - ``holds``, [looks, bases, players]: 1 where this player holds the base.
+    - ``living``, [looks, players]: 1 for a player who is still in.
+    - ``needed``, [looks, routes]: the units a capture takes, which the amount curves start from.
+    - ``duel``, [looks]: whether the match is one of two players.
+    """
+
     owner, units, (source, target) = positions["owner"], positions["units"], engine.routes.T
     looks, bases, routes, players = len(positions), len(engine.growth), len(source), len(engine.players)
     longest = int(engine.flight.max())
@@ -126,7 +138,7 @@ def _table(columns: list[np.ndarray], *shape: int) -> np.ndarray:
 
 
 def _incoming(target: np.ndarray, bases: int) -> np.ndarray:
-    """The routes that lead to each base, counted from 1, then 0 at least once: [bases, ROUTES_PER_BASE or more]."""
+    """``incoming`` for one look, see ``inputs``."""
 
     count = np.bincount(target, minlength=bases)
     incoming = np.zeros((bases, max(ROUTES_PER_BASE, count.max() + 1)), np.int64)

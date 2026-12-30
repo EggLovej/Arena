@@ -6,6 +6,7 @@ import numpy as np
 import torch
 
 from game import Game
+from game_types import NEUTRAL
 from loading import load_ai, load_map
 from ml.encoding.action_encoder import JUST_ENOUGH, legal_actions
 from ml.encoding.state_encoder import BASE_FEATURES, GLOBAL_FEATURES, HORIZON_TICKS, PAIR_FEATURES, ROUTE_FEATURES
@@ -79,6 +80,15 @@ class RelayTests(unittest.TestCase):
                         np.testing.assert_allclose(
                             table[..., columns.index(column)], theirs[..., names.index(name)], atol=1e-5, err_msg=column
                         )
+                owners = [base.owner for base in view.bases]
+                flying = sum(fleet.units for fleet in view.fleets if fleet.owner == player)
+                landed = sum(base.units for base in view.bases if base.owner == player)
+                for table, columns, column, expected in (
+                    (found["bases"], BASE_COLUMNS, "held", [owner != NEUTRAL for owner in owners]),
+                    (found["routes"], ROUTE_COLUMNS, "same_owner", [owners[a] == owners[b] for a, b in engine.routes]),
+                    (found["players"][number - 1], PLAYER_COLUMNS, "flying_share", flying / (flying + landed)),
+                ):
+                    np.testing.assert_allclose(table[..., columns.index(column)], expected, atol=1e-5, err_msg=column)
                 for column in (*ROUTES, "can_capture"):
                     there = routes[:, ROUTE_COLUMNS.index(f"back_{column}")]
                     np.testing.assert_array_equal(there, back[:, ROUTE_COLUMNS.index(column)], err_msg=column)
