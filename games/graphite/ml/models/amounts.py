@@ -102,7 +102,7 @@ def entropy(curves: Tensor, most: Tensor) -> Tensor:
         # The padding repeats the group's first route and counts for nothing.
         index = torch.cat((index, index[:1].expand(padded_length(count) - count)))
         real = torch.arange(len(index), device=index.device) < count
-        probability = on_grid(curves[index], most[index], size)
+        probability = _areas_on_grid(curves[index], most[index], size)
         per_route = -(probability * torch.log(probability.clamp(min=1e-30))).sum(dim=-1)
         result = result.index_add(0, index, per_route * real)
     return result
@@ -165,6 +165,22 @@ def starting_biases(curves: int = CURVES) -> Tensor:
     ]
     places += [places[1]] * max(0, curves - len(places))
     return torch.tensor(places[:curves])
+
+
+def _areas_on_grid(curves: Tensor, most: Tensor, size: int) -> Tensor:
+    """``on_grid`` for the entropy, which learning works out for every usable route.
+
+    It takes a tenth of the time, as plain differences of the area up to each amount. They are off by
+    about 1e-7, so draws keep to ``on_grid``: a bot has to play the same moves again.
+    """
+
+    edges = torch.arange(size + 1, device=curves.device, dtype=curves.dtype) + 0.5
+    log_weight, centre, width = curves[..., None].unbind(dim=-2)
+    weight = log_weight.exp()
+    below = (weight * torch.sigmoid((edges - centre) / width)).sum(dim=-2)
+    # Everything below 1.5 is 1, and everything above most - 1/2 is most.
+    below = torch.where(edges < most[..., None].clamp(max=size), below, weight.sum(dim=-2)) * (edges > 1)
+    return below.diff(dim=-1).clamp(min=0)
 
 
 def _log_area(units: Tensor, centre: Tensor, width: Tensor, most: Tensor) -> Tensor:

@@ -30,8 +30,11 @@ from ml.training.selfplay import EARLIER, SELF
 MATCHES_PER_MAP = 8
 # The network reads this many positions at once, on maps of about the same size. Always as many, because
 # on the Apple GPU every new tensor shape costs memory that is never given back (see ``padded_length``).
-# On cloud cores 256 was no faster, and learning took 1.4 times as long where one map in ten is large.
-PIECE = 128
+PIECE = 256
+# Fewer on large maps: a piece has at most this many pairs of bases, on which attention spends most of the
+# GPU's time and memory. That makes 128 positions from 41 bases on, and 64 from 57. On an M2 Pro,
+# learning took a quarter less time than with 128 everywhere.
+PAIRS = PIECE * 40**2
 MOST_BASES = 256
 
 
@@ -211,9 +214,16 @@ def pieces(boards: list[tuple[Engine, np.ndarray]], where: np.ndarray) -> list[n
     """The positions at ``where``, [positions, 2], in groups that ``read`` can take: which ones go together."""
 
     number = where[:, 0]
-    size = np.array([len(engine.growth) for engine, _ in boards])
-    order = np.lexsort((number, size[number]))
-    return np.split(order, range(PIECE, len(order), PIECE))
+    size = np.array([len(engine.growth) for engine, _ in boards])[number]
+    order = np.lexsort((number, size))
+
+    def cut(piece: np.ndarray) -> list[np.ndarray]:
+        if len(piece) == 1 or len(piece) * size[piece[-1]] ** 2 <= PAIRS:
+            return [piece]
+        half = len(piece) // 2
+        return cut(piece[:half]) + cut(piece[half:])
+
+    return [part for piece in np.split(order, range(PIECE, len(order), PIECE)) for part in cut(piece)]
 
 
 def read(network, boards, where: np.ndarray, players: int, device) -> tuple[dict, dict, int]:

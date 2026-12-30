@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 import torch
 from torch import Tensor, nn
-from torch.nn.functional import cross_entropy
+from torch.nn.functional import conv2d, cross_entropy
 
 from ml.looks import RouteScores
 from ml.models import amounts
@@ -93,10 +93,9 @@ class Network(nn.Module):
         tokens = torch.cat((self.embed_bases(described) + arrivals, self.embed_players(players)), dim=1)
 
         pairs = self._pairs(inputs, holds)
-        bias = self.pair_bias(pairs).unflatten(3, (self.config.layers, self.config.heads)).permute(3, 0, 4, 1, 2)
         real = torch.cat((owner > 0, living), dim=1)
-        bias = bias.masked_fill(~real[:, None, None], ILLEGAL)  # [layers, looks, heads, listener, speaker]
-        for block, block_bias in zip(self.blocks, bias):
+        bias = self._nudges(pairs).masked_fill(~real[:, None, None], ILLEGAL)
+        for block, block_bias in zip(self.blocks, bias.chunk(self.config.layers, dim=1)):
             tokens = block(tokens, block_bias)
         tokens = self.final_norm(tokens)
         of_bases, of_players = tokens[:, :bases], tokens[:, bases:]
@@ -157,6 +156,18 @@ class Network(nn.Module):
         missed = cross_entropy(scores.flatten(0, 2), owners.flatten(), ignore_index=-1, reduction="none")
         missed = missed.view_as(owners).sum(dim=(1, 2)) / (owners >= 0).sum(dim=(1, 2)).clamp(min=1)
         return VALUE_WEIGHT * error + FORECAST_WEIGHT * missed
+
+    def _nudges(self, pairs: Tensor) -> Tensor:
+        """``pair_bias`` of every two tokens: [looks, layers * heads, listener, speaker].
+
+        As a convolution that looks at one pair at a time, which gives its numbers in the order attention
+        reads them. Learning from tables turned into that order takes the Apple GPU twice as long.
+        """
+
+        first, _, last = self.pair_bias
+        pairs = pairs.permute(0, 3, 1, 2).contiguous()
+        hidden = torch.relu(conv2d(pairs, first.weight[..., None, None], first.bias))
+        return conv2d(hidden, last.weight[..., None, None], last.bias)
 
     @staticmethod
     def _pairs(inputs: dict[str, Tensor], holds: Tensor) -> Tensor:

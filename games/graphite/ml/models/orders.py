@@ -46,14 +46,17 @@ def measure(network, look, launches: dict[str, Tensor], routes: Tensor, units: T
     """The log-probability of each given order, and how undecided the network was about it
     (``policy.entropy``): [looks, orders, players] each, 0 once a list has ended."""
 
-    lists, measured = _Lists(network, look, launches), []
-    for order in range(network.orders):
-        output, route, amount = lists.next_output(order), routes[:, order], units[:, order]
-        chance = policy.log_probability(output, route.flatten() + 1, amount.flatten())
-        measured.append((chance.view_as(route), policy.entropy(output).view_as(route)))
+    lists, outputs = _Lists(network, look, launches), []
+    routes, units = (part[:, : network.orders].transpose(0, 1) for part in (routes, units))
+    for route, amount in zip(routes, units):
+        outputs.append(lists.next_output(len(outputs)))
         lists.add(route, amount)
-    chances, entropies = zip(*measured)
-    return torch.stack(chances, dim=1), torch.stack(entropies, dim=1)
+    # The odds of all orders at once: on the Apple GPU they take many small steps, which cost about the
+    # same for one order as for five.
+    fields = {name: torch.cat([getattr(output, name) for output in outputs]) for name in ("route_logits", "amount_curves", "most")}
+    output = ModelOutput(amount_logits=None, value=None, **fields)
+    chance = policy.log_probability(output, routes.flatten() + 1, units.flatten())
+    return tuple(part.view_as(routes).transpose(0, 1) for part in (chance, policy.entropy(output)))
 
 
 class _Lists:
