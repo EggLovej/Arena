@@ -25,6 +25,7 @@ from ml.training.all_seats import (
     holders_later,
     judge,
     learn,
+    match_statistics,
     train_all_seats,
 )
 from ml.training.matches import Matches, pieces, read
@@ -120,7 +121,18 @@ class RecordingTests(unittest.TestCase):
 
     def test_a_share_of_the_matches_runs_on_another_kind_of_map(self):
         other = '{"min_bases_per_side": 5, "wedges": 8, "time_limit": 5}'
-        _, recording = play(self.network, other_maps=other, other_maps_share=0.5)
+        shapes = set()
+
+        def watched(network, boards, where, *rest):
+            inputs, start, bases = read(network, boards, where, *rest)
+            shapes.add((len(where), bases))
+            return inputs, start, bases
+
+        with mock.patch("ml.training.matches.read", watched):
+            _, recording = play(self.network, other_maps=other, other_maps_share=0.5)
+        # The large maps are read on their own, always as many, and the others aren't filled up to their size.
+        self.assertEqual({count for count, _ in shapes}, {5, 7})
+        self.assertLess(max(bases for count, bases in shapes if count == 5), min(bases for count, bases in shapes if count == 7))
         engines = [engine for engine, _ in recording.boards]
         limit = np.array([engine.limit for engine in engines])[recording.where[..., 0]]
         self.assertTrue((limit == limit[0]).all())  # where one ends, another of its kind begins
@@ -228,16 +240,19 @@ class OtherPlayersTests(unittest.TestCase):
         self.assertTrue(chose[:, running.named].any(axis=(0, 1))[:2].all())  # the seat changes from match to match
         self.assertTrue(sent[:, running.earlier][chose[:, running.earlier]].any())
         self.assertFalse(sent[:, running.earlier][~chose[:, running.earlier]].any())
+        # The log counts the network's own orders.
+        recording.routes = np.where(chose[:, :, None], -1, recording.routes)
+        self.assertEqual(match_statistics(recording)["orders/per player and look"], 0)
 
     def test_opponents_see_an_order_cut_to_what_the_base_holds(self):
         bases = tuple(BaseDefinition(name, seat, 30, 1, 0, 0) for name, seat in zip("ab", SEATS))
         definition = MapDefinition("two", 1, 1, bases, (EdgeDefinition("a", "b", 1.0),))
-        opponents = Opponents(1)
-        for place in range(3):
-            opponents.start(place, definition, {2: "careful_ai"})
+        opponents = Opponents(2)  # more matches than processes
+        for match in range(3):
+            opponents.start(match, definition, {2: "careful_ai"})
         routes, units = np.full((3, 40, 2), -1), np.zeros((3, 40, 2), int)
         routes[:, 0, 0], units[:, 0, 0] = 0, (0, 30, 1000)
-        nothing, all_there_is, more = opponents.play(np.arange(3), routes, units)[1][..., 1].tolist()
+        nothing, all_there_is, more = opponents.play(routes, units)[1][..., 1].tolist()
         self.assertEqual(all_there_is, more)
         self.assertNotEqual(all_there_is, nothing)
 
@@ -399,18 +414,24 @@ class RunTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder, mock.patch("ml.training.runlog.RUNS_DIRECTORY", Path(folder)), mock.patch("builtins.print"):
             copying = replace(settings, teacher="aggressive_ai")
-            with self.assertRaisesRegex(ValueError, "every tick"):
-                train_all_seats("copy", copying, model_name="example", device="cpu")
+            # What can't work fails before there is a folder that keeps the run from starting.
+            for wrong, why in (
+                (copying, "every tick"),
+                (replace(settings, opponents=(SELF, "nobody")), "nobody"),
+                (replace(settings, evaluation_opponents=("nobody",)), "nobody"),
+            ):
+                with self.assertRaisesRegex(ValueError, why):
+                    train_all_seats("copy", wrong, model_name="example", device="cpu")
             with mock.patch.object(example_network.Network, "ticks", 1), mock.patch.object(example_network.Network, "orders", 1):
-                start = train_all_seats("copy", copying, model_name="example", device="cpu", overwrite=True)
+                start = train_all_seats("copy", copying, model_name="example", device="cpu")
             self.assertEqual(torch.load(start, weights_only=True)["training_state"]["learning_rate"], settings.learning_rate)
 
-            against = replace(settings, opponents=(SELF, EARLIER), value_only_updates=2)
+            against = replace(settings, opponents=(SELF, EARLIER), value_only_updates=2, ramp=("4:4:2",))
             with mock.patch.object(Matches, "play", watched):
                 latest = train_all_seats("next", against, init=start, device="cpu")
             first = latest.with_name("round_0002.pt")
-            for (weights, *how), path in zip(met, (start, start, first, first), strict=True):
-                self.assertEqual(how, [1, 1])
+            self.assertEqual([how for _, *how in met], [[1, 1]] * 3 + [[4, 2]])
+            for (weights, *_), path in zip(met, (start, start, first, first), strict=True):
                 for name, weight in torch.load(path, weights_only=True)["weights"].items():
                     self.assertTrue(torch.equal(weight, weights[name]), name)
             # The first two updates left the orders alone, the others didn't.

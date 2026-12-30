@@ -22,22 +22,24 @@ class Opponents:
         self.processes = [ProcessPoolExecutor(1, worker_context()) for _ in range(processes)]
         self.starting = [{} for _ in self.processes]
 
-    def start(self, place: int, definition: MapDefinition, names: dict[int, str]) -> None:
-        """Take these seats, numbered from 1, in a new match in this place. It replaces the match before."""
+    def start(self, match: int, definition: MapDefinition, names: dict[int, str]) -> None:
+        """Take these seats, numbered from 1, in a new match. Matches are counted from 0, and a new one
+        replaces the one with its number."""
 
-        self.starting[place % len(self.processes)][place] = definition, names
+        self.starting[match % len(self.processes)][match // len(self.processes)] = definition, names
 
-    def play(self, places: np.ndarray, routes: np.ndarray, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Play the matches in these places on by the orders for the next ticks, [places, ticks, players] as
-        ``Engine.play`` takes them. Returns them with those of the seats taken here filled in."""
+    def play(self, routes: np.ndarray, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Play all matches on by the orders for the next ticks, [matches, ticks, players] as ``Engine.play``
+        takes them. Returns them with those of the seats taken here filled in."""
 
-        jobs = []
-        for number, process in enumerate(self.processes):
-            rows = np.flatnonzero(places % len(self.processes) == number)
-            jobs.append((rows, process.submit(_play, self.starting[number], places[rows], routes[rows], units[rows])))
-            self.starting[number] = {}
-        for rows, job in jobs:
-            routes[rows], units[rows] = job.result()
+        shares = [slice(number, None, len(self.processes)) for number in range(len(self.processes))]
+        jobs = [
+            process.submit(_play, starting, routes[share], units[share])
+            for process, starting, share in zip(self.processes, self.starting, shares)
+        ]
+        for share, job in zip(shares, jobs):
+            routes[share], units[share] = job.result()
+        self.starting = [{} for _ in self.processes]
         return routes, units
 
 
@@ -67,13 +69,13 @@ class _Match:
             self.game.step(actions)
 
 
-_matches: dict[int, _Match] = {}  # in a process of ``Opponents``: the match in each place
+_matches: dict[int, _Match] = {}  # in a process of ``Opponents``: its share of the matches
 _shared = functools.cache(load_player)
 
 
-def _play(starting: dict, places: np.ndarray, routes: np.ndarray, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    for place, (definition, names) in starting.items():
-        _matches[place] = _Match(definition, names)
-    for place, *orders in zip(places.tolist(), routes, units):
-        _matches[place].play(*orders)
+def _play(starting: dict, routes: np.ndarray, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    for match, (definition, names) in starting.items():
+        _matches[match] = _Match(definition, names)
+    for match, orders in enumerate(zip(routes, units)):
+        _matches[match].play(*orders)
     return routes, units

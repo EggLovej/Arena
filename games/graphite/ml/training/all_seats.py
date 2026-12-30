@@ -37,8 +37,9 @@ from ml.device import default_device, release_cached_memory
 from ml.evaluation.evaluate import evaluate
 from ml.models.checkpoint import RANDOM, history_entry, write_checkpoint
 from ml.models.orders import measure
+from ml.play.players import load_player
+from ml.training import runlog
 from ml.training.matches import Matches, Recording, pieces, read
-from ml.training.runlog import RunLog
 from ml.training.selfplay import EARLIER, SELF, adapted_learning_rate, entropy_bonus
 
 
@@ -129,9 +130,13 @@ def train_all_seats(
 
     if not resume and str(init) == RANDOM and not model_name:
         raise ValueError("A start from random weights needs the network's folder in ml/networks/: --model")
+    # Whatever can't work is found before the run's folder is made: a wrong name of an opponent in the
+    # evaluations would otherwise end the run after hours.
+    for name in {settings.teacher, *settings.opponents, *settings.evaluation_opponents} - {"", SELF, EARLIER}:
+        load_player(name)
     device = torch.device(device) if device else default_device()
-    log = RunLog(run_name, settings, overwrite, resume)
-    latest = log.folder / "latest.pt"
+    latest = runlog.RUNS_DIRECTORY / run_name / "latest.pt"
+    ramp = [tuple(map(int, stage.split(":"))) for stage in settings.ramp]
     torch.manual_seed(settings.seed)
     if resume or str(init) != RANDOM:
         saved = torch.load(latest if resume else init, map_location="cpu", weights_only=True)
@@ -142,6 +147,9 @@ def train_all_seats(
     if "weights" in saved:
         network.load_state_dict(saved["weights"])
         network.ticks, network.orders = saved["ticks"], saved["orders"]
+    if settings.teacher and max([network.ticks, *(ticks for _, ticks, _ in ramp)]) > 1:
+        raise ValueError("A teacher orders on every tick, so only a network that looks at every tick can copy it")
+    log = runlog.RunLog(run_name, settings, overwrite, resume)
     # The one that is saved to play, and the one that plays as an earlier model: at first as the run began.
     average, before = (copy.deepcopy(network.to(device)) for _ in range(2))
     optimizer = torch.optim.Adam(network.parameters(), lr=settings.learning_rate)
@@ -159,12 +167,9 @@ def train_all_seats(
 
     last = min(settings.updates, done + (stop_after or settings.updates))
     for update in range(done + 1, last + 1):
-        for stage in settings.ramp:
-            first, ticks, orders = map(int, stage.split(":"))
+        for first, ticks, orders in ramp:
             if first <= update:
                 network.ticks, network.orders = ticks, orders
-        if settings.teacher and network.ticks > 1:
-            raise ValueError("A teacher orders on every tick, so only a network that looks at every tick can copy it")
         for group in optimizer.param_groups:
             group["lr"] = learning_rate
         started = time.time()
@@ -362,7 +367,8 @@ def learn(
 def match_statistics(recording: Recording) -> dict[str, float]:
     """The matches that ended, for each number of players."""
 
-    metrics = {"orders/per player and look": float((recording.routes >= 0).sum() / (recording.chance < 0).sum())}
+    sent = (recording.routes >= 0).sum(axis=2)
+    metrics = {"orders/per player and look": float(sent[recording.chance < 0].mean())}
     for players in sorted({players for players, *_ in recording.lengths}):
         ticks, timed_out = zip(*(rest for number, *rest in recording.lengths if number == players))
         metrics[f"match length/{players} players, seconds"] = float(np.mean(ticks)) / 10

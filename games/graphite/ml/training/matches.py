@@ -30,7 +30,8 @@ from ml.training.selfplay import EARLIER, SELF
 MATCHES_PER_MAP = 8
 # The network reads this many positions at once, on maps of about the same size. Always as many, because
 # on the Apple GPU every new tensor shape costs memory that is never given back (see ``padded_length``).
-PIECE = 256
+# On cloud cores 256 was no faster, and learning took 1.4 times as long where one map in ten is large.
+PIECE = 128
 MOST_BASES = 256
 
 
@@ -78,12 +79,14 @@ class Matches:
         self.named = np.flatnonzero(~np.isin(self.opponents, (SELF, EARLIER)))
         self.others = Opponents(settings.workers) if len(self.named) else None
         self.learns = np.ones((self.count, self.most_players), bool)  # from whose orders
+        self.on_other_map = np.zeros(self.count, bool)
         self.boards: list[_Board] = []
         # The next number of players comes once every opponent had this one.
         turns = np.arange(self.count) // len(settings.opponents) % len(settings.players)
         for players in sorted(set(settings.players)):
             places = rng.permutation(np.flatnonzero(np.array(settings.players)[turns] == players))
             others = round(settings.other_maps_share * len(places)) if settings.other_maps else 0
+            self.on_other_map[places[:others]] = True
             self._start(places[:others], (players, True))
             self._start(places[others:], (players, False))
 
@@ -111,7 +114,8 @@ class Matches:
                     self.learns[place] = True
                     self.learns[place, seats] = False
                 if opponent != EARLIER:
-                    self.others.start(place, board.definition, {seat + 1: opponent for seat in seats})
+                    names = {seat + 1: opponent for seat in seats}
+                    self.others.start(np.searchsorted(self.named, place), board.definition, names)
 
     def _make_map(self, players: int, other: bool) -> MapDefinition:
         # As make_matchups (ml/training/selfplay.py): now and then a spare wedge stays neutral.
@@ -140,11 +144,15 @@ class Matches:
         settled, ended = np.zeros(players, bool), np.zeros(shape, bool)
         owner, lengths = np.full((*shape, MOST_BASES), -1, np.int8), []
 
-        def ask(network, boards, where: np.ndarray, temperature: float = 1.0):
-            for piece in pieces(boards, where):
-                inputs, start, _ = read(network, boards, where[piece], self.most_players, generator.device)
-                seen = network.look(inputs)
-                yield piece, seen, draw(network, seen, start, generator=generator, temperature=temperature)
+        def ask(network, boards, where: np.ndarray, places: np.ndarray, temperature: float = 1.0):
+            # The other maps on their own, or a few large ones would have all positions filled up to their
+            # size. A place stays on its kind of map, so these groups are as large at every look.
+            for group in (places[~self.on_other_map[places]], places[self.on_other_map[places]]):
+                for piece in pieces(boards, where[group]) if len(group) else ():
+                    piece = group[piece]
+                    inputs, start, _ = read(network, boards, where[piece], self.most_players, generator.device)
+                    seen = network.look(inputs)
+                    yield piece, seen, draw(network, seen, start, generator=generator, temperature=temperature)
 
         recorded = Counter()  # per board, how many of its positions
         for look in range(looks + 1):
@@ -156,7 +164,8 @@ class Matches:
                 recorded[number] += len(rows)
                 board.kept.append(board.positions.copy())
             current = [(board.engine, board.positions) for board in self.boards]
-            answers = [(piece, network.value(seen), *orders) for piece, seen, orders in ask(network, current, now)]
+            asked = ask(network, current, now, np.arange(self.count))
+            answers = [(piece, network.value(seen), *orders) for piece, seen, orders in asked]
             # Fetched once all are asked for: a GPU answers while the inputs of the next piece are worked out.
             for piece, expected, *_ in answers:
                 value[look, piece] = expected.cpu()
@@ -166,15 +175,13 @@ class Matches:
                 routes[look, piece], units[look, piece] = some_routes.cpu(), some_units.cpu()
                 chance[look, piece] = chances.sum(dim=1).cpu()
             chance[look, ~self.learns] = 0
-            if len(self.earlier):
-                for piece, _, (some_routes, some_units, _) in ask(before, current, now[self.earlier], temperature):
-                    piece = self.earlier[piece]
-                    theirs = ~self.learns[piece, None]
-                    routes[look, piece] = np.where(theirs, some_routes.cpu(), routes[look, piece])
-                    units[look, piece] = np.where(theirs, some_units.cpu(), units[look, piece])
+            for piece, _, (some_routes, some_units, _) in ask(before, current, now, self.earlier, temperature):
+                theirs = ~self.learns[piece, None]
+                routes[look, piece] = np.where(theirs, some_routes.cpu(), routes[look, piece])
+                units[look, piece] = np.where(theirs, some_units.cpu(), units[look, piece])
             if len(self.named):
                 orders = (part[look, self.named] for part in (routes, units))
-                routes[look, self.named], units[look, self.named] = self.others.play(self.named, *orders)
+                routes[look, self.named], units[look, self.named] = self.others.play(*orders)
 
             leaving = []
             for board in self.boards:
