@@ -175,6 +175,14 @@ class Engine:
         self._call("landings", positions, windows, width, units)
         return units
 
+    def to_rivals(self, positions: np.ndarray) -> np.ndarray:
+        """The ticks from every base to the nearest one of a player other than this owner, (matches,
+        players + 1, bases): first for neutral, then for each player. Infinite if there is none."""
+
+        ticks = np.empty((len(positions), len(self.players) + 1, len(self._owner)), np.float32)
+        self._call("to_rivals", positions, self.travel, ticks)
+        return ticks
+
     def captures(self, positions: np.ndarray, owner: np.ndarray, units: np.ndarray, waits: int) -> np.ndarray:
         """The fewest units that, sent along a route by its base's owner, make the target theirs when they land.
 

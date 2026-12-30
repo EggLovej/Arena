@@ -12,8 +12,10 @@ from ml.engine import Engine
 from ml.looks import launches, stack
 from ml.map_generator import generate_map
 from ml.models.orders import draw, measure
-from ml.networks.relay import network as relay
+from ml.networks.relay.network import Network as Relay
 from ml.networks.relay.numpy_network import NumpyNetwork as NumpyRelay
+from ml.networks.tempo.network import Network as Tempo
+from ml.networks.tempo.numpy_network import NumpyNetwork as NumpyTempo
 from ml.play.order_agent import OrderAgent
 from ml.play.order_agent import draw as numpy_draw
 from ml.tests import example_network
@@ -23,7 +25,8 @@ from ml.tests.test_engine import crossing
 EXAMPLE = (example_network.Network, example_network.NumpyNetwork)
 NETWORKS = (
     EXAMPLE,
-    (relay.Network, NumpyRelay),
+    (Relay, NumpyRelay),
+    (Tempo, NumpyTempo),
     # A new folder in ml/networks/ joins here.
 )
 
