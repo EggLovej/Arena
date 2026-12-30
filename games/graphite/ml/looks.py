@@ -68,7 +68,8 @@ def launches(engine: Engine, positions: np.ndarray, orders: int) -> dict[str, np
 
 
 def stack(parts: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
-    """Looks at different maps as one batch, each array filled up with zeros to its largest map."""
+    """Looks at different maps as one batch, each array filled up with zeros to its largest map. Orders
+    can't be stacked like this: 0 is a route."""
 
     batch = {}
     for name in parts[0]:

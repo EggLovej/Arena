@@ -160,7 +160,8 @@ static int units_to_capture(const Map *m, const Position *s, const int8_t *owner
         if (fleet->target == target && fleet->lands == lands) force[fleet->owner] += fleet->units;
     }
     for (int p = 0; p <= m->players; p++) if (p != player && force[p] > rival) rival = force[p];
-    /* Winning needs strictly more than the strongest rival. The margin is for a rival a hair above a whole number. */
+    /* Winning needs strictly more than the strongest rival. The margin is for a rival a hair below a whole number, which
+     * still ties with it (see land). */
     return (int)(rival - force[player] + 1e-6) + 1;
 }
 
