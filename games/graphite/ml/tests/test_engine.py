@@ -2,6 +2,7 @@
 
 import random
 import unittest
+from dataclasses import replace
 
 import numpy as np
 
@@ -108,6 +109,19 @@ class EngineTests(unittest.TestCase):
         for name in ("tick", "units", "owner", "fell"):
             np.testing.assert_array_equal(positions[name], [position[name][0] for _, _, position in played])
 
+    def test_a_position_from_a_bots_view_plays_on_like_the_match(self):
+        for definition in (generate_map(7, players=3).definition, crossing(20)):
+            _, moves, end = self.play_both(definition, seed=2, ticks=200)
+            game = Game(definition)
+            engine = Engine(game.view_for(BLUE))
+            for tick, (routes, units) in enumerate(moves.tolist()):
+                if tick % 20 == 0:
+                    position = engine.position_of(game.view_for(BLUE))
+                    engine.play(position, *moves[None, tick:].transpose(2, 0, 1, 3))
+                    for name in ("tick", "units", "owner", "held", "over"):
+                        np.testing.assert_array_equal(position[name], end[name], err_msg=name)
+                game.step({p: as_action(engine, game, r, n) for p, r, n in zip(engine.players, routes, units)})
+
     def busy_positions(self, definition: MapDefinition) -> tuple[Engine, np.ndarray]:
         """Eight positions of one match, 25 ticks apart, with fleets on their way."""
 
@@ -127,6 +141,13 @@ class EngineTests(unittest.TestCase):
             engine.play(positions, idle, idle)
             np.testing.assert_array_equal(owner[:, tick], positions["owner"])
             np.testing.assert_array_equal(units[:, tick], positions["units"])
+
+    def test_travel_takes_the_fastest_chain_of_routes(self):
+        definition = crossing()  # 0.6 s from each home to the middle
+        slow, fast = (EdgeDefinition(f"home {RED}", f"home {player}", seconds) for player, seconds in ((BLUE, 3), (GREEN, 0.7)))
+        travel = Engine(replace(definition, edges=(*definition.edges, slow, fast))).travel
+        self.assertEqual(travel[1].tolist(), [6, 0, 12, 7, 12])
+        np.testing.assert_array_equal(travel, travel.T)
 
     def test_landings_hold_every_fleet_in_its_window(self):
         engine, positions = self.busy_positions(generate_map(5, players=2).definition)

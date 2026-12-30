@@ -94,6 +94,20 @@ takes. `engine.py` compiles it on first use, so it needs a C compiler (`cc`): Li
 and on a Mac `xcode-select --install` adds it. A change to the rules has to be made in both;
 `tests/test_engine.py` fails until it is.
 
+## Networks that answer for every player at once
+
+Such a network looks at the board once for all players, and then gives each of them a list of orders,
+one for each of the next ticks. `looks.py` describes what it reads and gives back. No bot plays one yet.
+All of them share the rest:
+
+- `models/orders.py` draws the orders, by one rule: a list takes a route at most once, no more units
+  than the base has left, and ends at the first wait. It also measures how likely given orders were.
+- `play/order_agent.py` plays the network in a match. It always uses the network's numpy copy, and
+  `engine.c` for the inputs.
+
+A new network is a folder, `networks/<name>/`, listed in `tests/test_networks.py`: the test it has to
+pass. `tests/example_network.py` is the smallest one, to start from.
+
 ## Rules the code keeps
 
 - Input features and amount options are only ever added, at the end of their lists. A
@@ -140,6 +154,7 @@ Dependencies point downwards only:
 ```
 encoding/, map_generator/   what the network sees and can do, the maps it plays on
 engine.py, engine.c         the rules for many matches at once, and their forecasts
+looks.py                    what a network that answers for every player at once reads and gives back
 models/                     the playing network and its checkpoints
 play/                       networks as players: names, agents (PyTorch and numpy), rollouts, inference, Beast
 training/                   trainers (imitation, selfplay), what they share, and their charts

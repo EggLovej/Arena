@@ -28,11 +28,10 @@ from ml.encoding.state_encoder import (
     feature_columns,
 )
 from ml.play.numpy_checkpoint import read_checkpoint
-from ml.play.numpy_policy import NumpyOutput, finish, softmax
+from ml.play.numpy_policy import ILLEGAL, NumpyOutput, finish, softmax
 from ml.play.products import multiply
 
 
-ILLEGAL = -1e9  # as ml/models/interface.py
 LAYER_NORM_EPSILON = 1e-5  # PyTorch's default
 CURVES = 3  # as ml/models/amounts.py
 PARAMETERS = 5

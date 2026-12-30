@@ -1,0 +1,91 @@
+"""Draw every player's orders after one look at the board, and measure how likely given ones are.
+
+The rule is the same for every network of the kind ml/looks.py describes. Each player gets a list with
+one order for each of the next ticks: a route from a base they hold and a number of units. A list takes
+a route at most once, and no more units from a base than it will have when the order leaves. A wait ends
+the list, and so does the network's limit, ``orders``.
+
+Orders are two arrays, [looks, ticks, players], as ``Engine.play`` takes them: routes (-1 for no order)
+and units. ml/play/order_agent.py repeats ``draw`` in numpy for one player.
+"""
+
+import torch
+from torch import Tensor
+
+from ml.models import policy
+from ml.models.interface import ILLEGAL, ModelOutput
+
+
+def draw(
+    network,
+    look,
+    launches: dict[str, Tensor],
+    greedy: bool = False,
+    generator: torch.Generator | None = None,
+    temperature: float = 1.0,
+) -> tuple[Tensor, Tensor]:
+    """Every player's orders, drawn one after another as ``policy.choose`` draws a move.
+    ``launches`` is what ``ml.looks.launches`` returned for the same positions as ``look``."""
+
+    lists = _Lists(network, look, launches)
+    looks, players = lists.open.shape
+    routes = torch.full((looks, network.ticks, players), -1, device=lists.open.device)
+    units = torch.zeros_like(routes)
+    for order in range(network.orders):
+        column, amount = policy.choose(lists.next_output(order), greedy, generator, temperature)
+        routes[:, order] = column.view(looks, players) - 1
+        units[:, order] = amount.view(looks, players)
+        lists.add(routes[:, order], units[:, order])
+    return routes, units
+
+
+def measure(network, look, launches: dict[str, Tensor], routes: Tensor, units: Tensor) -> tuple[Tensor, Tensor]:
+    """The log-probability of each given order, and how undecided the network was about it
+    (``policy.entropy``): [looks, orders, players] each, 0 once a list has ended."""
+
+    lists, measured = _Lists(network, look, launches), []
+    for order in range(network.orders):
+        output, route, amount = lists.next_output(order), routes[:, order], units[:, order]
+        chance = policy.log_probability(output, route.flatten() + 1, amount.flatten())
+        measured.append((chance.view_as(route), policy.entropy(output).view_as(route)))
+        lists.add(route, amount)
+    chances, entropies = zip(*measured)
+    return torch.stack(chances, dim=1), torch.stack(entropies, dim=1)
+
+
+class _Lists:
+    """Every player's list so far, and what it leaves to choose from."""
+
+    def __init__(self, network, look, launches: dict[str, Tensor]):
+        self.network, self.look, self.launches = network, look, launches
+        self.open = launches["players"]  # [looks, players]: whose list goes on
+        self.sent = torch.zeros_like(launches["units"][:, 0])  # [looks, routes]: units ordered along each
+        self.taken = torch.zeros_like(self.sent)  # and from its source, along any route
+
+    def next_output(self, order: int) -> ModelOutput:
+        """The network's scores for the next order, one row per player of every look."""
+
+        holder = self.launches["holder"]
+        left = (self.launches["units"][:, order] - self.taken).clamp(min=0)
+        most = torch.where((holder > 0) & (self.sent == 0), left, 0)
+        scores = self.network.score(self.look, order, most, self.sent)
+
+        players = self.open.shape[1]
+        seat = torch.arange(1, players + 1, device=holder.device)[:, None]
+        allowed = (holder[:, None] == seat) & (most[:, None] > 0) & self.open[..., None]
+        route = scores.route[:, None].masked_fill(~allowed, ILLEGAL)
+        return ModelOutput(
+            route_logits=torch.cat((scores.wait[..., None], route), dim=2).flatten(0, 1),
+            amount_logits=None,
+            value=None,
+            amount_curves=scores.curves.repeat_interleave(players, dim=0),
+            most=(most[:, None] * allowed).flatten(0, 1),
+        )
+
+    def add(self, route: Tensor, units: Tensor) -> None:
+        self.open = route >= 0
+        route, units = route.clamp(min=0), (units * self.open).to(self.sent.dtype)
+        self.sent = self.sent.scatter_add(1, route, units)
+        source = self.launches["source"]
+        same_base = source[:, None] == source.gather(1, route)[..., None]
+        self.taken = self.taken + (same_base * units[..., None]).sum(dim=1)

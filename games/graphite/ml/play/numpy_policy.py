@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 
+ILLEGAL = -1e9  # as ml/models/interface.py
 MIN_WIDTH = 0.05  # as ml/models/amounts.py
 
 
@@ -18,7 +19,7 @@ class NumpyOutput:
 
     route_logits: np.ndarray  # [1 + routes]: wait, then every route
     amount_logits: np.ndarray | None  # [routes, amount options]; None with free amounts
-    value: float
+    value: float | None  # None where only the choices matter
     amount_curves: np.ndarray | None = None  # [routes, curves, 3], finished, with free amounts
     most: np.ndarray | None = None  # [routes]
 

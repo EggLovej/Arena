@@ -74,7 +74,7 @@ class ModelOutput:
 
     route_logits: Tensor  # [batch, 1 + routes]. Column 0 is "wait"; column 1 + route is a route.
     amount_logits: Tensor | None  # [batch, routes, amount options]; None with free amounts
-    value: Tensor  # [batch], expected result from -1 (loss) to +1 (win)
+    value: Tensor | None  # [batch], expected result from -1 (loss) to +1 (win); None where only the choices matter
     # With free amounts: each route's finished curves, and the most units it can send.
     amount_curves: Tensor | None = None  # [batch, routes, curves, 3]
     most: Tensor | None = None  # [batch, routes]
