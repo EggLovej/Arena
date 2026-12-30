@@ -104,8 +104,9 @@ All of them share the rest:
   than the base has left, and ends at the first wait. It also measures how likely given orders were.
 - `play/order_agent.py` plays the network in a match. It always uses the network's numpy copy, and
   `engine.c` for the inputs.
-- `training/all_seats.py` trains the network by playing itself in every seat, and `ml evaluate` plays the
-  files it saves like any other checkpoint. (`ml compare` rates only runs of the two older trainers.)
+- `training/all_seats.py` trains the network by playing itself in every seat, or copying a teacher first,
+  and `ml evaluate` plays the files it saves like any other checkpoint. (`ml compare` rates only runs of
+  the two older trainers.)
 
 ```bash
 .venv/bin/python -m ml train all_seats --run first --model NAME --updates 2000 --ramp 1:5:1 401:5:2 801:5:5
@@ -119,6 +120,24 @@ its weights, which is also what plays. A network also learns to foresee who hold
 which takes recordings longer than that: one that looks every tick wants `--matches 256 --looks 512`. The
 metrics count the seconds of playing and learning, so `--updates 1 --evaluation-maps 0` measures the
 speed of a machine.
+
+A network that looks at every tick can start as a copy of a player, and any network can meet other players
+and other maps:
+
+```bash
+.venv/bin/python -m ml train all_seats --run copy --model NAME --teacher network:checkpoints/beast_ai.pt \
+    --matches 256 --looks 512 --players 2 --updates 30 --averaged-updates 5
+.venv/bin/python -m ml train all_seats --run second --init ml/runs/copy/latest.pt \
+    --matches 256 --looks 512 --value-only-updates 15 --hold-weight 3 \
+    --opponents self self self "earlier model" beast_ai \
+    --other-maps '{"min_bases_per_side": 6, "max_bases_per_side": 11, "wedges": 10, "time_limit": 600}'
+```
+
+The first run plays Apex in every seat, drawing by its own odds (as `beast_ai` it plays its likelier moves
+more often), and learns its orders. The second goes on from there. In one match of five the network plays one
+seat and an earlier version of it all others, and in another one Apex does. One match in ten is on a large
+map. In the first 15 updates only the value and the network's other lessons are learned, because so far they
+know nothing but Apex's matches.
 
 A network is a folder, `networks/<name>/`, listed in `tests/test_networks.py`: the test it has to
 pass. `tests/example_network.py` is the smallest one, to start from. Two others have not been trained yet:

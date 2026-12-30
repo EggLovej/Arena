@@ -11,11 +11,16 @@ Orders are learned from the positions with the largest surprises, the lesson fro
 surprises would teach the network that a safe position isn't safe. A position picked for both is looked at
 once.
 
+Other players can take seats too. As opponents they keep the network from learning only what works against
+itself. As a teacher, one plays every seat and the network copies its orders, for a quick start: it learns
+them as orders that all turned out equally well.
+
 Started through ``ml/training/train.py``, from random weights with the settings of ``Network``, or from
 a checkpoint:
 
     .venv/bin/python -m ml train all_seats --run first --model NAME
     .venv/bin/python -m ml train all_seats --run second --init ml/runs/first/latest.pt
+    .venv/bin/python -m ml train all_seats --run copy --model NAME --teacher network:checkpoints/beast_ai.pt
 """
 
 import copy
@@ -34,7 +39,7 @@ from ml.models.checkpoint import RANDOM, history_entry, write_checkpoint
 from ml.models.orders import measure
 from ml.training.matches import Matches, Recording, pieces, read
 from ml.training.runlog import RunLog
-from ml.training.selfplay import adapted_learning_rate, entropy_bonus
+from ml.training.selfplay import EARLIER, SELF, adapted_learning_rate, entropy_bonus
 
 
 FORECASTS = (100, 300)  # in ticks: a lesson is told who holds each base 10 and 30 s later
@@ -52,6 +57,16 @@ class AllSeatsSettings:
     matches: int = 1024  # always running
     looks: int = 128  # at each of them per update; only recordings longer than ``FORECASTS`` teach them
     players: tuple[int, ...] = (2, 2, 2, 2, 2, 2, 3, 3, 4, 4)  # of the matches, taken in turn
+    # Who takes every seat but one, taken in turn: "self" (the network has every seat), "earlier model"
+    # (one of the run's numbered files, another for each update) or a player by name.
+    opponents: tuple[str, ...] = (SELF,)
+    # A player by name who takes every seat of every match, for a network that looks at every tick: it
+    # learns the teacher's orders and not its own.
+    teacher: str = ""
+    # Another kind of map for this share of the matches, whatever their number of players: changes to
+    # MapGenParams (ml/map_generator/generator.py) as JSON, and also "wedges" and "time_limit" in seconds.
+    other_maps: str = ""
+    other_maps_share: float = 0.1
 
     # ---- Judging -----------------------------------------------------------------
     # As in SelfPlaySettings (ml/training/selfplay.py), per tick, whatever the ticks between looks.
@@ -75,6 +90,11 @@ class AllSeatsSettings:
     entropy_half_life: int = 200
     entropy_floor: float = 0.0002
     max_gradient: float = 0.5
+    # In the first updates of a run that starts from a teacher's copy only the lesson is learned, so that
+    # orders aren't judged by a value that knows only the teacher's matches. The orders are held where they
+    # are, with this much force.
+    value_only_updates: int = 0
+    hold_weight: float = 1.0
     # The network that is saved, and so played, has the average weights of about this many updates.
     averaged_updates: int = 50
 
@@ -84,8 +104,8 @@ class AllSeatsSettings:
     evaluate_every: int = 50
     evaluation_maps: int = 8
     evaluation_opponents: tuple[str, ...] = ("strategic_ai", "beast_ai")
-    temperature: float = 0.2  # the network plays them at this one
-    workers: int = 6
+    temperature: float = 0.2  # the network plays them at this one, and so does its earlier version
+    workers: int = 6  # processes, for these matches and for opponents with a name
 
     seed: int = 0
 
@@ -122,7 +142,8 @@ def train_all_seats(
     if "weights" in saved:
         network.load_state_dict(saved["weights"])
         network.ticks, network.orders = saved["ticks"], saved["orders"]
-    average = copy.deepcopy(network.to(device))  # the one that is saved to play
+    # The one that is saved to play, and the one that plays as an earlier model: at first as the run began.
+    average, before = (copy.deepcopy(network.to(device)) for _ in range(2))
     optimizer = torch.optim.Adam(network.parameters(), lr=settings.learning_rate)
     done, learning_rate, history = 0, settings.learning_rate, saved["history"]
     if resume:
@@ -133,7 +154,7 @@ def train_all_seats(
     # A resumed run goes on with other random numbers, so that no maps are repeated.
     rng = np.random.default_rng([settings.seed, done])
     generator = torch.Generator(device).manual_seed(int(rng.integers(2**31)))
-    matches = Matches(settings.matches, settings.players, rng)
+    matches = Matches(settings, rng)
     log.say(f"Run '{run_name}': all seats from {'update ' + str(done) if resume else init}, learning on {device}")
 
     last = min(settings.updates, done + (stop_after or settings.updates))
@@ -142,13 +163,20 @@ def train_all_seats(
             first, ticks, orders = map(int, stage.split(":"))
             if first <= update:
                 network.ticks, network.orders = ticks, orders
+        if settings.teacher and network.ticks > 1:
+            raise ValueError("A teacher orders on every tick, so only a network that looks at every tick can copy it")
         for group in optimizer.param_groups:
             group["lr"] = learning_rate
         started = time.time()
-        recording = matches.play(network, settings.looks, generator)
+        earlier = sorted(log.folder.glob("round_*.pt")) if EARLIER in settings.opponents else []
+        if earlier:
+            before.load_state_dict(torch.load(rng.choice(earlier), map_location="cpu", weights_only=True)["weights"])
+        before.ticks, before.orders = network.ticks, network.orders
+        recording = matches.play(network, generator, before)
         played = time.time()
-        bonus = entropy_bonus(settings, update)
-        learned = learn(network, optimizer, recording, settings, bonus, rng, device)
+        hold = update <= settings.value_only_updates
+        bonus = 0.0 if hold or settings.teacher else entropy_bonus(settings, update)
+        learned = learn(network, optimizer, recording, settings, bonus, rng, device, hold)
         with torch.no_grad():
             share = max(1 / settings.averaged_updates, 1 / (update + 1))  # at first the mean of all so far
             for mean, weight in zip(average.parameters(), network.parameters()):
@@ -162,11 +190,12 @@ def train_all_seats(
         summary = (
             f"update {update:4d}/{settings.updates}  {len(recording.lengths)} matches ended  "
             f"policy change {learned['policy change/per update']:.3f} at step size {learning_rate:.1e}  "
-            f"undecided {learned['entropy/of the policy']:.2f}  "
+            f"undecided {learned['entropy/of the policy']:.2f}  orders unlikely {learned['orders/how unlikely']:.2f}  "
             f"value error {learned['value error/of the network']:.3f} "
             f"(always saying 0: {learned['value error/always saying 0']:.3f})"
         )
-        learning_rate = adapted_learning_rate(learning_rate, learned["policy change/per update"], settings)
+        if not (hold or settings.teacher):
+            learning_rate = adapted_learning_rate(learning_rate, learned["policy change/per update"], settings)
 
         checkpoint = {
             "model_name": saved["model_name"],
@@ -236,8 +265,10 @@ def learn(
     entropy_weight: float,
     rng: np.random.Generator,
     device: torch.device | str,
+    hold: bool = False,
 ) -> dict[str, float]:
-    """Learn from what the network played itself. Returns numbers describing what changed."""
+    """Learn from what was played. Returns numbers describing what changed. ``hold`` keeps the orders as
+    they are, against what the lesson does to the parts of the network they share."""
 
     advantage, expected = judge(recording, network.ticks, settings)
     holders = holders_later(recording, network.ticks)
@@ -251,6 +282,8 @@ def learn(
     for_moves, for_lesson = np.zeros((2, count), bool)
     for_moves[by_surprise[count - round(settings.moves_share * count) :]] = True
     for_lesson[rng.choice(count, round(settings.lesson_share * count), replace=False)] = True
+    if hold or settings.teacher:
+        for_moves = for_lesson
     chosen = np.flatnonzero(for_moves | for_lesson)
 
     def tensor(array: np.ndarray) -> torch.Tensor:
@@ -258,12 +291,13 @@ def learn(
 
     def add_gradients(batch: np.ndarray) -> np.ndarray:
         """Returns how far the policy has moved since it played, the share of orders whose odds moved
-        beyond the clip range, how undecided it is, and how wrong the lesson says the network is."""
+        beyond the clip range, how undecided it is, how unlikely it finds the orders, and how wrong the
+        lesson says the network is."""
 
         look, match = np.divmod(batch, matches)
         learned = chose[look, match] & for_moves[batch, None]
         orders, lessons = max(learned.sum(), 1), max(for_lesson[batch].sum(), 1)
-        measured = np.zeros(4)
+        measured = np.zeros(5)
         for piece in pieces(recording.boards, recording.where[look, match]):
             at = look[piece], match[piece]
             inputs, start, bases = read(network, recording.boards, recording.where[at], players, device)
@@ -271,10 +305,15 @@ def learn(
             given = (tensor(part[at].astype(np.int64)) for part in (recording.routes, recording.units))
             chance, entropy = (part.sum(dim=1) for part in measure(network, seen, start, *given))
             counts = tensor(learned[piece])
-            shift = torch.where(counts, chance - tensor(recording.chance[at]), 0)
-            ratio, better = torch.exp(shift), tensor(advantage[at])
+            played, better = tensor(recording.chance[at]), tensor(advantage[at])
+            if settings.teacher:  # its orders all turned out equally well, and the recorded odds are not theirs
+                played, better = chance.detach(), torch.ones_like(better)
+            shift = torch.where(counts, chance - played, 0)
+            ratio = torch.exp(shift)
             # PPO, as in ``selfplay.update``.
             gain = torch.min(ratio * better, ratio.clamp(1 - settings.clip, 1 + settings.clip) * better)
+            if hold:
+                gain = -settings.hold_weight * shift**2
             move_loss = -((gain + entropy_weight * entropy) * counts).sum() / orders
             owners = tensor(holders[at][:, :bases].astype(np.int64))
             wrong = network.lesson(seen, start["players"], tensor(expected[at]), owners)
@@ -285,7 +324,8 @@ def learn(
                 change = (ratio - 1 - shift).sum() / orders
                 clipped = ((ratio - 1).abs() > settings.clip).sum() / orders
                 undecided = (entropy * counts).sum() / orders
-                measured += torch.stack((change, clipped, undecided, lesson_loss)).tolist()
+                unlikely = -(chance * counts).sum() / orders
+                measured += torch.stack((change, clipped, undecided, unlikely, lesson_loss)).tolist()
         return measured
 
     # The last batch is filled up with positions from the first, to be as large as the others: see ``PIECE``.
@@ -299,17 +339,18 @@ def learn(
             skipped += 1
             continue
         measured.append(found)
-        if found[0] > settings.max_policy_change:
+        if found[0] > settings.max_policy_change and not hold:
             break
         optimizer.step()
         release_cached_memory(device)
 
-    measured = measured or [np.zeros(4)]
-    _, clipped, undecided, lesson = np.mean(measured, axis=0).tolist()
+    measured = measured or [np.zeros(5)]
+    _, clipped, undecided, unlikely, lesson = np.mean(measured, axis=0).tolist()
     return {
         "policy change/per update": float(measured[-1][0]),
         "clipped share": clipped,
         "entropy/of the policy": undecided,
+        "orders/how unlikely": unlikely,  # minus their log-probability: with a teacher, what is learned
         "lesson/loss": lesson,
         "value error/of the network": error,
         "value error/always saying 0": nothing,
