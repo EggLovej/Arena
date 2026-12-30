@@ -29,11 +29,8 @@ from ml.encoding.state_encoder import (
 )
 from ml.play.numpy_checkpoint import read_checkpoint
 from ml.play.numpy_layers import NumpyLayers, relu
-from ml.play.numpy_policy import ILLEGAL, NumpyOutput, finish
+from ml.play.numpy_policy import CURVES, ILLEGAL, PARAMETERS, NumpyOutput, finish
 
-
-CURVES = 3  # as ml/models/amounts.py
-PARAMETERS = 5
 
 # The settings of GraphTransformerConfig and their defaults; a checkpoint stores the ones it changed.
 DEFAULTS = {

@@ -101,11 +101,7 @@ class GraphTransformer(PolicyValueModel):
 
         self.embed_bases = nn.Linear(config.base_features, width)
         self.embed_globals = nn.Linear(config.global_features, width)
-        self.pair_bias = nn.Sequential(
-            nn.Linear(pair_inputs, width // 2),
-            nn.ReLU(),
-            nn.Linear(width // 2, config.layers * config.heads),
-        )
+        self.pair_bias = two_layers(pair_inputs, width // 2, config.layers * config.heads)
         self.blocks = nn.ModuleList(AttentionBlock(width, config.heads) for _ in range(config.layers))
         self.final_norm = nn.LayerNorm(width)
 
@@ -219,7 +215,7 @@ class AttentionBlock(nn.Module):
         self.query_key_value = nn.Linear(width, 3 * width)
         self.after_attention = nn.Linear(width, width)
         self.norm_before_thinking = nn.LayerNorm(width)
-        self.thinking = nn.Sequential(nn.Linear(width, 2 * width), nn.ReLU(), nn.Linear(2 * width, width))
+        self.thinking = two_layers(width, 2 * width, width)
 
     def forward(self, described: Tensor, bias: Tensor) -> Tensor:
         batch, bases, width = described.shape
@@ -234,3 +230,7 @@ class AttentionBlock(nn.Module):
 
         described = described + self.after_attention(heard)
         return described + self.thinking(self.norm_before_thinking(described))
+
+
+def two_layers(inputs: int, hidden: int, outputs: int) -> nn.Sequential:
+    return nn.Sequential(nn.Linear(inputs, hidden), nn.ReLU(), nn.Linear(hidden, outputs))

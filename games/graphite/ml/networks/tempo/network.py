@@ -18,7 +18,7 @@ from torch.nn.functional import cross_entropy
 
 from ml.looks import RouteScores
 from ml.models import amounts
-from ml.models.graph_transformer import AttentionBlock
+from ml.models.graph_transformer import AttentionBlock, two_layers
 from ml.models.interface import ILLEGAL
 from ml.networks.tempo.inputs import BASE_COLUMNS, PLAYER_COLUMNS, ROUTE_COLUMNS, WAITS, WINDOWS, Config, inputs
 
@@ -54,12 +54,12 @@ class Network(nn.Module):
 
         self.embed_bases = nn.Linear(BASE_COLUMNS + PLAYER_COLUMNS, width)
         self.embed_players = nn.Linear(PLAYER_COLUMNS, width)
-        self.embed_landing = _two_layers(WINDOWS + PLAYER_COLUMNS + 1, width, width)
-        self.pair_bias = _two_layers(PAIR_COLUMNS, width // 2, config.layers * config.heads)
+        self.embed_landing = two_layers(WINDOWS + PLAYER_COLUMNS + 1, width, width)
+        self.pair_bias = two_layers(PAIR_COLUMNS, width // 2, config.layers * config.heads)
         self.blocks = nn.ModuleList(AttentionBlock(width, config.heads) for _ in range(config.layers))
         self.final_norm = nn.LayerNorm(width)
 
-        self.value_out = _two_layers(width, width, 1)
+        self.value_out = two_layers(width, width, 1)
         self.as_held = nn.Linear(width, HORIZONS * (width // 2))
         self.as_holder = nn.Linear(width, HORIZONS * (width // 2))
         self.held_by_nobody = nn.Linear(width, HORIZONS)
@@ -67,8 +67,8 @@ class Network(nn.Module):
         self.as_source = nn.Linear(width, width)
         self.as_target = nn.Linear(width, width)
         self.as_pair = nn.Linear(PAIR_COLUMNS + LIVE_COLUMNS, width)
-        self.route_out = _two_layers(width, width, 1 + amounts.CURVES * amounts.PARAMETERS)
-        self.wait_out = _two_layers(width + 2, width, 1)
+        self.route_out = two_layers(width, width, 1 + amounts.CURVES * amounts.PARAMETERS)
+        self.wait_out = two_layers(width + 2, width, 1)
 
         # Start undecided: near-equal scores for every choice and a value near zero. Except the curves:
         # they start on "just enough", "half" and "everything".
@@ -175,7 +175,3 @@ class Network(nn.Module):
         pairs[:, :bases, bases:, ROUTE_COLUMNS + 3] = holds
         pairs[:, bases:, :bases, ROUTE_COLUMNS + 3] = holds.transpose(1, 2)
         return pairs
-
-
-def _two_layers(inputs: int, hidden: int, outputs: int) -> nn.Sequential:
-    return nn.Sequential(nn.Linear(inputs, hidden), nn.ReLU(), nn.Linear(hidden, outputs))

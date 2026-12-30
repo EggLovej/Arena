@@ -10,8 +10,7 @@ from ml.looks import RouteScores
 from ml.networks.relay import LAYERS, ORDERS, TICKS
 from ml.networks.relay.inputs import inputs
 from ml.play.numpy_layers import NumpyLayers, relu
-from ml.play.numpy_model import CURVES, PARAMETERS
-from ml.play.numpy_policy import finish
+from ml.play.numpy_policy import CURVES, PARAMETERS, finish
 from ml.play.products import multiply
 
 

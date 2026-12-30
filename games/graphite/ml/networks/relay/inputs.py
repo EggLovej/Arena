@@ -15,6 +15,7 @@ from ml.encoding.state_encoder import (
     TRAVEL_SECONDS_REFERENCE,
 )
 from ml.engine import SECONDS_PER_TICK, Engine
+from ml.looks import against_the_strongest, table
 
 
 BASE_COLUMNS = (
@@ -75,7 +76,8 @@ def inputs(engine: Engine, positions: np.ndarray) -> dict[str, np.ndarray]:
     incoming = _incoming(target, bases)
 
     row, from_others = np.arange(looks)[:, None], coming * ~holds
-    away = _distances(engine, owner)
+    away = np.minimum(engine.to_rivals(positions), engine.travel.max())  # [looks, owners, bases], in ticks
+    away *= SECONDS_PER_TICK / PATH_SECONDS_REFERENCE
     same_owner = np.ones((looks, 1 + routes), bool)  # the first column stands for "no route"
     same_owner[:, 1:] = owner[:, source] == owner[:, target]
     base_columns = [
@@ -108,8 +110,7 @@ def inputs(engine: Engine, positions: np.ndarray) -> dict[str, np.ndarray]:
     all_units, all_production = (holds * units[..., None]).sum(axis=1) + flying, max(engine.growth.sum(), 1e-9)
     ahead = (production[:, None] > production[..., None] + 1e-6).sum(axis=2)
     player_columns = [
-        _share_vs_strongest(production),
-        _share_vs_strongest(all_units),
+        *against_the_strongest(np.stack((production, all_units))),
         production / all_production,
         1 - production.sum(axis=1, keepdims=True) / all_production,
         ahead / np.maximum(living.sum(axis=1, keepdims=True) - 1, 1),
@@ -117,9 +118,9 @@ def inputs(engine: Engine, positions: np.ndarray) -> dict[str, np.ndarray]:
         positions["tick"][:, None] / engine.limit,
     ]
     return {
-        "bases": _table(base_columns, looks, bases),
-        "routes": _table(route_columns, looks, routes),
-        "players": _table(player_columns, looks, players),
+        "bases": table((looks, bases), *base_columns),
+        "routes": table((looks, routes), *route_columns),
+        "players": table((looks, players), *player_columns),
         "source": np.tile(source.astype(np.int64), (looks, 1)),
         "target": np.tile(target.astype(np.int64), (looks, 1)),
         "incoming": np.tile(incoming, (looks, 1, 1)),
@@ -130,13 +131,6 @@ def inputs(engine: Engine, positions: np.ndarray) -> dict[str, np.ndarray]:
     }
 
 
-def _table(columns: list[np.ndarray], *shape: int) -> np.ndarray:
-    table = np.empty((*shape, len(columns)), np.float32)
-    for number, column in enumerate(columns):
-        table[..., number] = column
-    return table
-
-
 def _incoming(target: np.ndarray, bases: int) -> np.ndarray:
     """``incoming`` for one look, see ``inputs``."""
 
@@ -144,20 +138,3 @@ def _incoming(target: np.ndarray, bases: int) -> np.ndarray:
     incoming = np.zeros((bases, max(ROUTES_PER_BASE, count.max() + 1)), np.int64)
     incoming[np.arange(incoming.shape[1]) < count[:, None]] = 1 + np.argsort(target, kind="stable")
     return incoming
-
-
-def _distances(engine: Engine, owner: np.ndarray) -> np.ndarray:
-    """From every base to the nearest one that a player other than this owner holds: [looks, owners, bases]."""
-
-    seats = np.arange(len(engine.players) + 1)[:, None]
-    others = (owner[:, None] != seats) & (owner[:, None] > 0)  # [looks, owners, bases]
-    ticks = np.where(others[:, :, None], engine.travel, np.inf).min(axis=3, initial=engine.travel.max())
-    return ticks * (SECONDS_PER_TICK / PATH_SECONDS_REFERENCE)
-
-
-def _share_vs_strongest(amounts: np.ndarray) -> np.ndarray:
-    """Each player's amount out of theirs and the largest of the others', 0.5 where both have none."""
-
-    others = np.where(np.eye(amounts.shape[1], dtype=bool), 0, amounts[:, None]).max(axis=2)
-    both = amounts + others
-    return np.divide(amounts, both, out=np.full_like(both, 0.5), where=both > 0)

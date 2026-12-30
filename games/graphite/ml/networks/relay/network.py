@@ -12,6 +12,7 @@ from torch.nn.functional import cross_entropy
 
 from ml.looks import RouteScores
 from ml.models import amounts
+from ml.models.graph_transformer import two_layers
 from ml.networks.relay import LAYERS, ORDERS, TICKS
 from ml.networks.relay.inputs import BASE_COLUMNS, PLAYER_COLUMNS, ROUTE_COLUMNS, inputs
 
@@ -41,7 +42,7 @@ class Network(nn.Module):
     def __init__(self):
         super().__init__()
         self.describe_bases = nn.Linear(len(BASE_COLUMNS), WIDTH)
-        self.describe_routes = _two_layers(len(ROUTE_COLUMNS), ROUTE_WIDTH, ROUTE_WIDTH)
+        self.describe_routes = two_layers(len(ROUTE_COLUMNS), ROUTE_WIDTH, ROUTE_WIDTH)
         self.describe_players = nn.Linear(len(PLAYER_COLUMNS), WIDTH)
         self.layers = nn.ModuleList(Layer() for _ in range(LAYERS))
         self.base_norm = nn.LayerNorm(WIDTH)
@@ -118,10 +119,10 @@ class Layer(nn.Module):
         self.norm_before_players = nn.LayerNorm(WIDTH)
         self.report = nn.Linear(WIDTH, WIDTH)
         self.player_norm = nn.LayerNorm(WIDTH)
-        self.player_thinking = _two_layers(3 * WIDTH, WIDTH, WIDTH)
+        self.player_thinking = two_layers(3 * WIDTH, WIDTH, WIDTH)
         self.after_players = nn.Linear(WIDTH, WIDTH)
         self.norm_before_thinking = nn.LayerNorm(WIDTH)
-        self.thinking = _two_layers(WIDTH, 2 * WIDTH, WIDTH)
+        self.thinking = two_layers(WIDTH, 2 * WIDTH, WIDTH)
 
     def forward(self, bases: Tensor, players: Tensor, routes: Tensor, inputs: dict[str, Tensor]):
         # A route lets through as much of its source's message as its own description allows. The target
@@ -151,10 +152,6 @@ class Layer(nn.Module):
         bases = bases + self.after_players(holds @ heard_back + neutral * average)
 
         return bases + self.thinking(self.norm_before_thinking(bases)), players
-
-
-def _two_layers(size: int, hidden: int, out: int) -> nn.Sequential:
-    return nn.Sequential(nn.Linear(size, hidden), nn.ReLU(), nn.Linear(hidden, out))
 
 
 def _rows(values: Tensor, index: Tensor) -> Tensor:
