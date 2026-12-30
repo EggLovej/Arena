@@ -105,8 +105,9 @@ All of them share the rest:
 - `play/order_agent.py` plays the network in a match. It always uses the network's numpy copy, and
   `engine.c` for the inputs.
 
-A new network is a folder, `networks/<name>/`, listed in `tests/test_networks.py`: the test it has to
-pass. `tests/example_network.py` is the smallest one, to start from.
+A network is a folder, `networks/<name>/`, listed in `tests/test_networks.py`: the test it has to
+pass. `tests/example_network.py` is the smallest one, to start from. `networks/relay/` looks on every
+tick, and its bases hear only from their neighbours along the routes; it has not been trained yet.
 
 ## Rules the code keeps
 
@@ -156,6 +157,7 @@ encoding/, map_generator/   what the network sees and can do, the maps it plays 
 engine.py, engine.c         the rules for many matches at once, and their forecasts
 looks.py                    what a network that answers for every player at once reads and gives back
 models/                     the playing network and its checkpoints
+networks/                   the networks that answer for every player at once
 play/                       networks as players: names, agents (PyTorch and numpy), rollouts, inference, Beast
 training/                   trainers (imitation, selfplay), what they share, and their charts
 evaluation/                 evaluate and compare
