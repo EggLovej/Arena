@@ -83,6 +83,14 @@ plays through it. A change to the network (`models/graph_transformer.py`,
 `models/interface.py`, `choose` in `models/policy.py`, or `models/amounts.py`) has to be
 made in `numpy_model.py` too; `tests/test_numpy_model.py` fails until it is.
 
+## The rules in C
+
+`engine.c` repeats the rules of `game.py` for many matches at once, and works out what the networks
+are shown of the next seconds: every base's future, the units landing on it, and what a capture
+takes. `engine.py` compiles it on first use, so it needs a C compiler (`cc`): Linux usually has one,
+and on a Mac `xcode-select --install` adds it. A change to the rules has to be made in both;
+`tests/test_engine.py` fails until it is.
+
 ## Rules the code keeps
 
 - Input features and amount options are only ever added, at the end of their lists. A
@@ -128,6 +136,7 @@ Dependencies point downwards only:
 
 ```
 encoding/, map_generator/   what the network sees and can do, the maps it plays on
+engine.py, engine.c         the rules for many matches at once, and their forecasts
 models/                     the playing network and its checkpoints
 play/                       networks as players: names, agents (PyTorch and numpy), rollouts, inference, Beast
 training/                   trainers (imitation, selfplay), what they share, and their charts
