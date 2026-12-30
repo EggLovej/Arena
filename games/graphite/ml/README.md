@@ -106,8 +106,10 @@ All of them share the rest:
   `engine.c` for the inputs.
 
 A network is a folder, `networks/<name>/`, listed in `tests/test_networks.py`: the test it has to
-pass. `tests/example_network.py` is the smallest one, to start from. `networks/tempo/` looks every half
-second and then gives each player up to five orders; it has not been trained yet.
+pass. `tests/example_network.py` is the smallest one, to start from. Two others have not been trained yet:
+
+- `networks/tempo/` looks every half second and then gives each player up to five orders.
+- `networks/relay/` looks on every tick, and its bases hear only from their neighbours along the routes.
 
 ## Rules the code keeps
 

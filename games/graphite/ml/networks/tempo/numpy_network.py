@@ -9,8 +9,7 @@ import numpy as np
 from ml.looks import RouteScores
 from ml.networks.tempo.inputs import ROUTE_COLUMNS, WAITS, Config, inputs
 from ml.play.numpy_layers import NumpyLayers, relu
-from ml.play.numpy_model import CURVES, PARAMETERS
-from ml.play.numpy_policy import ILLEGAL, finish
+from ml.play.numpy_policy import CURVES, ILLEGAL, PARAMETERS, finish
 
 
 class NumpyNetwork(NumpyLayers):

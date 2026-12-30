@@ -10,7 +10,7 @@ import numpy as np
 
 
 ILLEGAL = -1e9  # as ml/models/interface.py
-MIN_WIDTH = 0.05  # as ml/models/amounts.py
+CURVES, PARAMETERS, MIN_WIDTH = 3, 5, 0.05  # as ml/models/amounts.py
 
 
 @dataclass(frozen=True)
