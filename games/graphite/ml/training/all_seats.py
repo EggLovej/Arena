@@ -50,7 +50,7 @@ class AllSeatsSettings:
 
     # ---- Matches -----------------------------------------------------------------
     matches: int = 1024  # always running
-    looks: int = 128  # at each of them per update
+    looks: int = 128  # at each of them per update; only recordings longer than ``FORECASTS`` teach them
     players: tuple[int, ...] = (2, 2, 2, 2, 2, 2, 3, 3, 4, 4)  # of the matches, taken in turn
 
     # ---- Judging -----------------------------------------------------------------
@@ -107,6 +107,8 @@ def train_all_seats(
     of a resumed run start anew.
     """
 
+    if not resume and str(init) == RANDOM and not model_name:
+        raise ValueError("A start from random weights needs the network's folder in ml/networks/: --model")
     device = torch.device(device) if device else default_device()
     log = RunLog(run_name, settings, overwrite, resume)
     latest = log.folder / "latest.pt"
@@ -210,17 +212,19 @@ def judge(recording: Recording, ticks: int, settings: AllSeatsSettings) -> tuple
 
 def holders_later(recording: Recording, ticks: int) -> np.ndarray:
     """Who holds each base ``FORECASTS`` after each look, [looks, matches, bases, forecasts], as player
-    numbers: 0 for nobody, -1 where the recording stops first. Bases stay as they are when a match ends."""
+    numbers: 0 for nobody, -1 after the end of the recording. Bases stay as they are when a match ends."""
 
     looks, matches = recording.ended.shape
-    holders = np.empty((*recording.owner.shape, len(FORECASTS)), np.int8)
-    last = np.full(matches, looks)  # the look that ended the match, or one that was never recorded
+    holders = np.full((*recording.owner.shape, len(FORECASTS)), -1, np.int8)
+    last = np.full(matches, looks)  # the look that ended the match
     for look in reversed(range(looks)):
         last = np.where(recording.ended[look], look, last)
         for number, ahead in enumerate(FORECASTS):
-            then = np.minimum(look + round(ahead / ticks) - 1, last)
-            owner = recording.owner[np.minimum(then, looks - 1), np.arange(matches)]
-            holders[look, ..., number] = np.where(then[:, None] < looks, owner, -1)
+            then = look + round(ahead / ticks) - 1
+            # Also unknown where the match ended before: near the end of a recording, only such matches
+            # would teach the forecast, and it would learn to expect an end.
+            if then < looks:
+                holders[look, ..., number] = recording.owner[np.minimum(then, last), np.arange(matches)]
     return holders
 
 

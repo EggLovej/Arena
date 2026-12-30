@@ -12,7 +12,7 @@ import torch
 from game import Game
 from game_types import PLAYERS as SEATS
 from game_types import RED, BaseDefinition, EdgeDefinition
-from ml.evaluation.evaluate import rank
+from ml.evaluation.evaluate import FIRST_EVALUATION_SEED, rank
 from ml.map_generator import generate_map
 from ml.models.interface import padded_length
 from ml.models.orders import measure
@@ -36,7 +36,7 @@ PLAYERS = (2, 3, 2, 4)
 FOLDER = ("ml.networks.example.network", "ml.networks.example.numpy_network")  # as if it had one
 
 
-def record(network, matches=12, looks=70, seconds=12.0):
+def record(network, matches=12, looks=80, seconds=12.0):
     """Matches short enough to end while they are recorded. With three players they start as good as
     decided: one base each, of very different strength."""
 
@@ -155,16 +155,15 @@ class RecordingTests(unittest.TestCase):
     def test_a_lesson_is_told_who_holds_the_bases_later(self):
         looks, matches = self.recording.ended.shape
         holders = holders_later(self.recording, example_network.TICKS)
-        known = 0
-        for look, match, number in np.ndindex(looks, matches, len(FORECASTS)):
-            then = look
-            for then in range(look, look + FORECASTS[number] // example_network.TICKS):
-                if then == looks or self.recording.ended[then, match]:
-                    break
-            expected = self.recording.owner[then, match] if then < looks else -1
-            known += then < looks
-            self.assertTrue((holders[look, match, :, number] == expected).all(), (look, match, number))
-        self.assertIn(known, range(1, looks * matches * len(FORECASTS)))
+        for number, ahead in enumerate(FORECASTS):
+            ahead //= example_network.TICKS
+            self.assertLess(ahead, looks)
+            for look, match in np.ndindex(looks, matches):
+                expected = -1  # not recorded, or not for longer matches
+                if look + ahead <= looks:
+                    ended = np.flatnonzero(self.recording.ended[look : look + ahead, match])
+                    expected = self.recording.owner[look + (ended[0] if len(ended) else ahead - 1), match]
+                self.assertTrue((holders[look, match, :, number] == expected).all(), (look, match, number))
 
 
 class LearningTests(unittest.TestCase):
@@ -242,7 +241,9 @@ class RunTests(unittest.TestCase):
             updates=3, matches=8, looks=6, players=(2,), batch_size=16, ramp=("1:4:1", "2:2:2"), averaged_updates=2,
             evaluate_every=2, evaluation_maps=1, evaluation_opponents=("aggressive_ai",), workers=1,
         )  # fmt: skip
-        with tempfile.TemporaryDirectory() as folder, mock.patch("ml.training.runlog.RUNS_DIRECTORY", Path(folder)), mock.patch("builtins.print"):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("ml.training.runlog.RUNS_DIRECTORY", Path(folder)), mock.patch("builtins.print"), mock.patch("ml.training.matches.generate_map", wraps=generate_map) as maps:
+            with self.assertRaises(ValueError):  # and no folder that keeps the run from starting
+                train_all_seats("run", settings)
             how = {"model_name": "example", "device": "cpu"}
             latest = train_all_seats("run", settings, stop_after=1, **how)
             saved = [torch.load(latest, weights_only=True)]
@@ -263,6 +264,11 @@ class RunTests(unittest.TestCase):
             train_all_seats("run", idle, resume=True, **how)
             for name, weight in torch.load(latest, weights_only=True)["training_state"]["weights"].items():
                 self.assertTrue(torch.equal(weight, saved[1]["training_state"]["weights"][name]), name)
+
+            # No map comes twice, also when going on, and none is one of those for measuring.
+            seeds = [call.args[0] for call in maps.call_args_list]
+            self.assertEqual(len(set(seeds)), len(seeds))
+            self.assertLess(max(seeds), FIRST_EVALUATION_SEED)
 
             game, name = Game(generate_map(3).definition), f"network:{latest}?temperature=0.5"
             player = load_player(name, seed=0)

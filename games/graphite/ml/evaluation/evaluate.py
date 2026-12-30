@@ -27,7 +27,6 @@ import time
 import zlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from multiprocessing import Pool
 
 import numpy as np
 
@@ -37,6 +36,7 @@ from loading import available_maps, load_map
 
 from ml.map_generator import generate_map
 from ml.play.players import UNTRAINED, Controller, load_player
+from ml.play.workers import start_workers
 
 
 # Generated maps from these seeds are for evaluation only. Training must draw
@@ -156,7 +156,7 @@ def evaluate(
             if on_progress:
                 on_progress(results, len(plans))
     else:
-        with Pool(workers, initializer=_prepare_worker) as pool:
+        with start_workers(workers) as pool:
             for result in pool.imap_unordered(_play, jobs):
                 results.append(result)
                 if on_progress:
@@ -300,13 +300,6 @@ def rank(fell: np.ndarray, production: np.ndarray) -> np.ndarray:
     standing = np.where(fell == 0, still_in, fell)
     other, own = standing[:, None], standing[:, :, None]
     return 1 - (2 * (other > own).sum(axis=2) + (other == own).sum(axis=2) - 1) / last
-
-
-def _prepare_worker() -> None:
-    import torch
-
-    # One thread per worker; the workers themselves already use every core.
-    torch.set_num_threads(1)
 
 
 def _play(job: tuple) -> MatchResult:
