@@ -21,7 +21,7 @@ from loading import load_ai
 
 from ml.encoding.action_encoder import decode_action, legal_actions
 from ml.encoding.state_encoder import encode_state, layout_for
-from ml.play.numpy_model import read_checkpoint
+from ml.play.numpy_checkpoint import read_checkpoint
 
 
 NETWORK = "network:"

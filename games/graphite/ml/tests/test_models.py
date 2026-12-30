@@ -15,14 +15,14 @@ def every_choice(inputs: ModelInput, output: ModelOutput, row: int) -> tuple[tor
     """Every choice a network has in one position, and its chance of making it: waiting, then each usable route
     with each amount it may send (with free amounts any number of units up to the most, else the allowed options)."""
 
-    bases = inputs.base_mask.shape[1]
     routes, amounts = [torch.zeros(1, dtype=torch.long)], [torch.zeros(1, dtype=torch.long)]
-    for source, target in inputs.allowed[row].any(dim=-1).nonzero().tolist():
+    allowed = inputs.allowed[row].flatten(0, 1)
+    for usable in allowed.any(dim=-1).nonzero()[:, 0].tolist():
         if output.amount_curves is not None:
-            each = torch.arange(1, int(inputs.most[row, source, target]) + 1)
+            each = torch.arange(1, int(inputs.most[row].flatten()[usable]) + 1)
         else:
-            each = inputs.allowed[row, source, target].nonzero()[:, 0]
-        routes.append(torch.full((len(each),), 1 + source * bases + target))
+            each = allowed[usable].nonzero()[:, 0]
+        routes.append(torch.full((len(each),), 1 + usable))
         amounts.append(each)
     routes, amounts = torch.cat(routes), torch.cat(amounts)
     return routes, amounts, log_probability(repeated(output, row, len(routes)), routes, amounts).exp()
@@ -89,12 +89,13 @@ class ModelTests(unittest.TestCase):
 
     def test_illegal_choices_have_zero_probability(self):
         # A route is usable when some amount may go along it, whichever kind of amounts.
-        usable = self.inputs.allowed.any(dim=-1)
-        self.assertTrue(torch.equal(usable, self.inputs.most > 0))
+        allowed = self.inputs.allowed.flatten(1, 2)
+        usable = allowed.any(dim=-1)
+        self.assertTrue(torch.equal(usable, self.inputs.most.flatten(1) > 0))
         for amounts, output in self.outputs.items():
-            self.assertEqual(torch.softmax(output.route_logits, dim=1)[:, 1:][~usable.flatten(1)].max(), 0.0, amounts)
+            self.assertEqual(torch.softmax(output.route_logits, dim=1)[:, 1:][~usable].max(), 0.0, amounts)
         amount_probability = torch.softmax(self.output.amount_logits, dim=-1)[usable]
-        self.assertEqual(amount_probability[~self.inputs.allowed[usable]].max(), 0.0)
+        self.assertEqual(amount_probability[~allowed[usable]].max(), 0.0)
 
     def test_every_sampled_choice_is_a_legal_move(self):
         bases = self.inputs.base_mask.shape[1]
@@ -140,9 +141,8 @@ class ModelTests(unittest.TestCase):
             many = replace(repeated(output, 0, count), route_logits=only.expand(count, -1))
             if amounts == "options":  # clearly different odds for the options too
                 amount_logits = many.amount_logits[0].clone()
-                source, target = divmod(chosen - 1, self.inputs.base_mask.shape[1])
-                legal = amount_logits[source, target] > ILLEGAL
-                amount_logits[source, target, legal] = torch.linspace(0.0, 2.0, int(legal.sum()))
+                legal = amount_logits[chosen - 1] > ILLEGAL
+                amount_logits[chosen - 1, legal] = torch.linspace(0.0, 2.0, int(legal.sum()))
                 many = replace(many, amount_logits=amount_logits.expand(count, *amount_logits.shape))
             _, drawn = choose(many, generator=torch.Generator().manual_seed(2), temperature=0.5)
             routes, options, chance = every_choice(self.inputs, many, 0)
@@ -186,9 +186,9 @@ class ModelTests(unittest.TestCase):
                 routes = original.route_logits[0, 1:].view(count, count)[order][:, order]
                 self.assertTrue(torch.allclose(shuffled.route_logits[0, 1:].view(count, count), routes, atol=1e-4))
                 self.assertTrue(torch.allclose(shuffled.route_logits[0, 0], original.route_logits[0, 0], atol=1e-5))
-                for name in ("amount_logits", "amount_curves", "most", "needed"):
+                for name in ("amount_logits", "amount_curves", "most"):
                     if getattr(original, name) is not None:
-                        moved = getattr(original, name)[0][order][:, order]
+                        moved = getattr(original, name)[0].unflatten(0, (count, count))[order][:, order].flatten(0, 1)
                         self.assertTrue(torch.allclose(getattr(shuffled, name)[0], moved, atol=1e-4), name)
 
     def test_padding_does_not_change_the_answer(self):
@@ -203,9 +203,8 @@ class ModelTests(unittest.TestCase):
         self.assertTrue(torch.allclose(self.output.value[small], alone.value[0], atol=1e-5))
         in_batch = self.output.route_logits[small, 1:].view(padded, padded)[:count, :count]
         self.assertTrue(torch.allclose(in_batch, alone.route_logits[0, 1:].view(count, count), atol=1e-4))
-        self.assertTrue(
-            torch.allclose(self.output.amount_logits[small, :count, :count], alone.amount_logits[0], atol=1e-4)
-        )
+        in_batch = self.output.amount_logits[small].unflatten(0, (padded, padded))[:count, :count].flatten(0, 1)
+        self.assertTrue(torch.allclose(in_batch, alone.amount_logits[0], atol=1e-4))
 
     def test_every_weight_can_learn(self):
         for amounts in self.models:
@@ -240,10 +239,10 @@ class ModelTests(unittest.TestCase):
             output = older(self.inputs)
         self.assertEqual(output.amount_logits.shape[-1], len(AMOUNT_OPTIONS))
         # On every usable route the options it does not know get nothing.
-        probability = torch.softmax(output.amount_logits, dim=-1)[self.inputs.allowed.any(dim=-1)]
+        usable = self.inputs.allowed.any(dim=-1).flatten(start_dim=1)
+        probability = torch.softmax(output.amount_logits, dim=-1)[usable]
         self.assertEqual(probability[:, -2:].max().item(), 0.0)
         # Every route that is usable at all is still usable, through the options it knows.
-        usable = self.inputs.allowed.any(dim=-1).flatten(start_dim=1)
         self.assertTrue((output.route_logits[:, 1:] > -1e8).eq(usable).all())
         for _ in range(5):
             _, amount = choose(output)

@@ -57,8 +57,8 @@ class Scores:
     # scores fewer; the ones it does not know are never chosen. None with free amounts.
     amount: Tensor | None
     value: Tensor  # [batch]
-    # With free amounts, in place of ``amount``: the curves of each route
-    # ([batch, bases, bases, curves, parameters]; see ml/models/amounts.py).
+    # With free amounts, in place of ``amount``: the finished curves of each route
+    # ([batch, bases, bases, curves, 3]; see ml/models/amounts.py).
     amount_curves: Tensor | None = None
 
 
@@ -68,16 +68,16 @@ class ModelOutput:
 
     The choice has two steps: first wait or a route, then an amount for that
     route. ``ml/models/policy.py`` turns these into choices and probabilities.
+    It takes any list of routes. From a ``PolicyValueModel`` the list holds every
+    pair of bases, and route ``source * bases + target`` is that pair.
     """
 
-    # [batch, 1 + bases * bases]. Column 0 is "wait"; column 1 + source * bases + target is a route.
-    route_logits: Tensor
-    amount_logits: Tensor | None  # [batch, bases, bases, amount options]; None with free amounts
+    route_logits: Tensor  # [batch, 1 + routes]. Column 0 is "wait"; column 1 + route is a route.
+    amount_logits: Tensor | None  # [batch, routes, amount options]; None with free amounts
     value: Tensor  # [batch], expected result from -1 (loss) to +1 (win)
-    # With free amounts: each route's curves, and the two numbers they are built on (as in ModelInput).
-    amount_curves: Tensor | None = None
-    most: Tensor | None = None
-    needed: Tensor | None = None
+    # With free amounts: each route's finished curves, and the most units it can send.
+    amount_curves: Tensor | None = None  # [batch, routes, curves, 3]
+    most: Tensor | None = None  # [batch, routes]
 
     def to(self, device: torch.device | str) -> "ModelOutput":
         return ModelOutput(
@@ -113,9 +113,8 @@ class PolicyValueModel(nn.Module):
                 route_logits=torch.cat((scores.wait[:, None], route), dim=1),
                 amount_logits=None,
                 value=torch.tanh(scores.value),
-                amount_curves=scores.amount_curves,
-                most=inputs.most,
-                needed=inputs.needed,
+                amount_curves=scores.amount_curves.flatten(1, 2),
+                most=inputs.most.flatten(1),
             )
         amount, allowed = scores.amount, inputs.allowed
         known, options = amount.shape[-1], allowed.shape[-1]
@@ -128,7 +127,7 @@ class PolicyValueModel(nn.Module):
         route = scores.route.masked_fill(~route_allowed, ILLEGAL).flatten(start_dim=1)
         return ModelOutput(
             route_logits=torch.cat((scores.wait[:, None], route), dim=1),
-            amount_logits=amount.masked_fill(~allowed, ILLEGAL),
+            amount_logits=amount.masked_fill(~allowed, ILLEGAL).flatten(1, 2),
             value=torch.tanh(scores.value),
         )
 
@@ -167,33 +166,32 @@ def padded_length(count: int) -> int:
     return count + -count % 2 ** max(3, (count - 1).bit_length() - 3)
 
 
-def padded_route_list(usable: Tensor, batch: int) -> tuple[Tensor, Tensor, Tensor]:
-    """Where the usable routes are, as three index lists, padded to a ``padded_length``.
+def padded_route_list(usable: Tensor, batch: int) -> tuple[Tensor, ...]:
+    """Where the usable routes are, as one index list per axis, padded to a ``padded_length``.
 
     The padding comes last and points at position ``batch``, one past the real
     ones, where callers add an extra copy that is thrown away afterwards. For
     callers that cannot, see ``readable_route_list``.
     """
 
-    position, source, target = usable.nonzero(as_tuple=True)
+    position, *route = usable.nonzero(as_tuple=True)
     padding = padded_length(len(position)) - len(position)
     if padding:
         position = torch.cat((position, position.new_full((padding,), batch)))
-        source = torch.cat((source, source.new_zeros(padding)))
-        target = torch.cat((target, target.new_zeros(padding)))
-    return position, source, target
+        route = [torch.cat((index, index.new_zeros(padding))) for index in route]
+    return position, *route
 
 
-def readable_route_list(usable: Tensor) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+def readable_route_list(usable: Tensor) -> tuple[Tensor, ...]:
     """As ``padded_route_list``, but the padding repeats the first route, so every entry can be read.
 
-    The fourth list is True for the real entries; callers leave the rest out of what they add up.
+    The last list is True for the real entries; callers leave the rest out of what they add up.
     """
 
     batch = usable.shape[0]
-    position, source, target = padded_route_list(usable, batch)
-    real = position < batch
-    return (*(torch.where(real, index, index[:1]) for index in (position, source, target)), real)
+    indexes = padded_route_list(usable, batch)
+    real = indexes[0] < batch
+    return (*(torch.where(real, index, index[:1]) for index in indexes), real)
 
 
 _INPUT_FIELDS = tuple(ModelInput.__dataclass_fields__)

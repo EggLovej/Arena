@@ -123,7 +123,7 @@ def predict(views, generator=None, uniforms=None):
                 return torch.searchsorted(cdf.contiguous(),u[:,None].contiguous(),right=True)[:,0]
             route=pick(output.route_logits,uniforms[:,0])
             pair=(route-1).clamp(min=0)
-            logits=output.amount_logits.flatten(start_dim=1,end_dim=2)[torch.arange(len(route)),pair]
+            logits=output.amount_logits[torch.arange(len(route)),pair]
             amount=pick(logits,uniforms[:,1])
         choices=to_choices(route,amount,bases=inputs.base_mask.shape[1])
     return [decode_action(c,l) for c,l in zip(choices,legal)]
@@ -202,8 +202,9 @@ def evidence(state, action, predictions):
         if action is None:
             probability=float(routes[0])
         else:
-            amounts=torch.softmax(known(out.amount_logits[0,i,j]),dim=0)
-            probability=float(routes[1+i*len(layout.base_ids)+j]*amounts[torch.from_numpy(matching)].sum())
+            route=i*len(layout.base_ids)+j
+            amounts=torch.softmax(known(out.amount_logits[0,route]),dim=0)
+            probability=float(routes[1+route]*amounts[torch.from_numpy(matching)].sum())
     distinct=1+sum(len(set(int(u) for u in units[i,j] if u>0))
                    for i in range(len(layout.base_ids)) for j in range(len(layout.base_ids)))
     generic=.9*sum(a==action for a in predictions)/max(1,len(predictions))+.1/distinct

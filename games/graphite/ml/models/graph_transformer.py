@@ -157,8 +157,8 @@ class GraphTransformer(PolicyValueModel):
             described = block(described, block_bias)
         described = self.final_norm(described)
 
-        # Score only the usable routes, then place the results in the full
-        # table. Every other entry stays 0 and is removed as illegal anyway.
+        # Score only the usable routes, then place the results in full tables.
+        # Every other entry is removed as illegal anyway.
         position, source, target = padded_route_list(inputs.allowed.any(dim=-1), batch)
         # One extra, never-read position receives the padding (see padded_route_list).
         described = torch.cat((described, described[:1]), dim=0)
@@ -168,24 +168,33 @@ class GraphTransformer(PolicyValueModel):
             + self.as_target(described)[position, target]
             + self.as_pair(pairs[position, source, target])
         )
-        judged = self.route_thinking(usable)
-        route = described.new_zeros(batch + 1, bases, bases, 1 + self.amount_outputs)
-        route[position, source, target] = self.route_out(judged)
-        route, described = route[:batch], described[:batch]
+        scored = self.route_out(self.route_thinking(usable))
+        route, amount = scored[:, 0], scored[:, 1:]
+        free = config.amounts == "free"
+        if free:
+            parameters = amount.unflatten(-1, (config.amount_curves, free_amounts.PARAMETERS))
+            most, needed = (torch.cat((limit, limit[:1]))[position, source, target] for limit in (inputs.most, inputs.needed))
+            amount = free_amounts.finish(parameters, most, needed)
+
+        def table(values: Tensor) -> Tensor:
+            # Ones, not zeros: "wait" borrows route 0's curves (see policy.py), and a width of 0 divides by zero.
+            full = values.new_ones(batch + 1, bases, bases, *values.shape[1:])
+            full[position, source, target] = values
+            return full[:batch]
+
+        described = described[:batch]
 
         # Average over real bases only, so padding never changes the answer.
         real = inputs.base_mask[:, :, None].float()
         summary = (described * real).sum(dim=1) / real.sum(dim=1)
 
-        free = config.amounts == "free"
         return Scores(
             wait=self.wait_out(summary)[:, 0],
-            route=route[..., 0],
-            amount=None if free else route[..., 1:],
+            route=table(route),
+            amount=None if free else table(amount),
             value=self.value_out(summary)[:, 0],
-            amount_curves=route[..., 1:].unflatten(-1, (config.amount_curves, free_amounts.PARAMETERS)) if free else None,
+            amount_curves=table(amount) if free else None,
         )
-
 
     def _read(self, values: Tensor, table: str) -> Tensor:
         """The columns of one input table that this network reads."""

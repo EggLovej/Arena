@@ -78,10 +78,10 @@ cannot learn to leave each other alone.
 ## Playing without PyTorch
 
 The website plays the bots in the visitor's browser, where PyTorch cannot run, so
-`play/numpy_model.py` repeats the network's forward pass in numpy and `play/numpy_agent.py`
-plays through it. A change to the network (`models/graph_transformer.py`,
-`models/interface.py`, `choose` in `models/policy.py`, or `models/amounts.py`) has to be
-made in `numpy_model.py` too; `tests/test_numpy_model.py` fails until it is.
+`play/numpy_agent.py` plays the network in numpy. `play/numpy_model.py` repeats its forward pass
+(`models/graph_transformer.py` and `models/interface.py`), and `play/numpy_policy.py` repeats
+`choose` (`models/policy.py`) and `models/amounts.py`. A change to one has to be made in its copy
+too; `tests/test_numpy_model.py` fails until it is.
 
 ## The rules in C
 

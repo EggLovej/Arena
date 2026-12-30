@@ -16,7 +16,7 @@ from ml.evaluation.evaluate import TRAINING
 from ml.map_generator import generate_map
 from ml.models.checkpoint import init_model, load_checkpoint, save_checkpoint
 from ml.models import amounts
-from ml.models.policy import _free_amounts_for, log_probability
+from ml.models.policy import free_amounts_for, log_probability
 from ml.play.players import min_send_gap
 from ml.play.rollout import WAIT, GameRecord, Matchup, Seat, Trajectory, play_games
 from ml.tests.support import trajectory_choices, trajectory_input
@@ -301,8 +301,8 @@ class UpdateTests(unittest.TestCase):
                     for trajectory in record.trajectories:
                         route, _ = trajectory_choices(trajectory)
                         sent = route > 0
-                        curves, most, needed = _free_amounts_for(model(trajectory_input(trajectory)), route)
-                        one = amounts.log_probability(curves, most, needed, torch.ones_like(route)).exp()
+                        curves, most = free_amounts_for(model(trajectory_input(trajectory)), route)
+                        one = amounts.log_probability(curves, most, torch.ones_like(route)).exp()
                         chances += one[sent & (most > 1)].tolist()
             return float(np.mean(chances))
 
