@@ -34,7 +34,7 @@ import torch
 from ml.encoding.action_encoder import AMOUNT_OPTIONS, LegalActions, SendChoice
 from ml.encoding.state_encoder import BASE_FEATURES, GLOBAL_FEATURES, PAIR_FEATURES, ROUTE_FEATURES, EncodedState
 from ml.models import ModelInput, ModelOutput, PolicyValueModel, amounts, make_input
-from ml.models.policy import _amount_logits_for, _free_amounts_for, choose, log_probability, to_choices
+from ml.models.policy import amount_logits_for, choose, free_amounts_for, log_probability, to_choices
 
 
 WAITED = -1  # in the server's answers, in place of a source, target, and amount
@@ -394,15 +394,9 @@ class InferenceServer:
             route_logits = route_logits + _gumbel(route_logits.shape, generator)
         route = route_logits.argmax(dim=1)
         if output.amount_curves is not None:
-            curves, most, needed = _free_amounts_for(output, route)
-            if self.greedy:
-                amount = amounts.most_likely(curves, most, needed)
-            elif sharpen != 1.0:
-                amount = amounts.sample_sharpened(curves, most, needed, sharpen, generator)
-            else:
-                amount = amounts.sample(curves, most, needed, generator)
+            amount = amounts.draw(*free_amounts_for(output, route), self.greedy, sharpen, generator)
             return route, torch.where(route == 0, 0, amount)
-        amount_logits = _amount_logits_for(output, route) * sharpen
+        amount_logits = amount_logits_for(output, route) * sharpen
         if not self.greedy:
             amount_logits = amount_logits + _gumbel(amount_logits.shape, generator)
         amount = amount_logits.argmax(dim=1)

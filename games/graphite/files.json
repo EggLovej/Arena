@@ -24,7 +24,9 @@
     "ml/play/agent.py",
     "ml/play/beast.py",
     "ml/play/numpy_agent.py",
+    "ml/play/numpy_checkpoint.py",
     "ml/play/numpy_model.py",
+    "ml/play/numpy_policy.py",
     "ml/play/players.py"
   ]
 }

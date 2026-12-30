@@ -15,13 +15,14 @@ from game import Game
 from game_types import BLUE, GREEN, RED
 from loading import load_ai, load_map
 
-from ml.encoding.action_encoder import decode_action
 from ml.models import amounts, make_input
 from ml.models.checkpoint import init_model, load_checkpoint, save_checkpoint
 from ml.models.interface import ILLEGAL
-from ml.play.numpy_model import NumpyModel, choose, on_grid, read_checkpoint
-from ml.models.policy import to_choices
+from ml.models.policy import choose as torch_choose
 from ml.play.numpy_agent import NumpyAgent
+from ml.play.numpy_checkpoint import read_checkpoint
+from ml.play.numpy_model import NumpyModel
+from ml.play.numpy_policy import NumpyOutput, choose, finish, on_grid
 from ml.tests.test_models import positions
 
 
@@ -100,7 +101,7 @@ class NumpyModelTests(unittest.TestCase):
             np.testing.assert_array_equal(output.route_logits > ILLEGAL / 2, legal_routes)
             np.testing.assert_allclose(output.route_logits[legal_routes], route[legal_routes], rtol=1e-4, atol=1e-4)
             self.assertAlmostEqual(output.value, float(expected.value[0]), places=4)
-            usable = legal.allowed.any(axis=-1)
+            usable = legal.allowed.any(axis=-1).reshape(-1)
             if model.free_amounts:
                 np.testing.assert_allclose(
                     output.amount_curves[usable], expected.amount_curves[0].numpy()[usable], rtol=1e-4, atol=1e-4
@@ -133,40 +134,30 @@ class NumpyModelTests(unittest.TestCase):
             for state, legal in zip(self.states, self.legal):
                 with torch.no_grad():
                     expected = torch_model(make_input([state], [legal]))
-                from ml.models.policy import choose as torch_choose
-
                 route, amount = torch_choose(expected, greedy=True)
-                wanted = to_choices(route, amount, bases=len(legal.base_ids))[0]
                 chosen = choose(model(state, legal), greedy=True)
-                self.assertEqual(
-                    decode_action(chosen, legal, free=model.free_amounts),
-                    decode_action(wanted, legal, free=model.free_amounts),
-                )
+                self.assertEqual(chosen, (int(route), int(amount)))
 
 
 class FreeAmountTests(unittest.TestCase):
     def test_amount_odds_are_the_torch_odds(self):
         generator = torch.Generator().manual_seed(0)
         for most, needed in ((1, 0), (2, 3), (7, 2), (40, 0), (60, 25)):
-            parameters = torch.randn(amounts.CURVES, amounts.PARAMETERS, generator=generator) * 2
-            expected = amounts.on_grid(parameters[None], torch.tensor([float(most)]), torch.tensor([float(needed)]), most)[0]
-            np.testing.assert_allclose(on_grid(parameters.numpy(), most, needed, most), expected.numpy(), atol=1e-5)
+            parameters = torch.randn(1, amounts.CURVES, amounts.PARAMETERS, generator=generator) * 2
+            limits = torch.tensor([[float(most)], [float(needed)]])
+            expected = amounts.on_grid(amounts.finish(parameters, *limits), limits[0], most)[0]
+            curves = finish(parameters.numpy(), *limits.numpy())[0]
+            np.testing.assert_allclose(on_grid(curves, most, most), expected.numpy(), atol=1e-5)
 
     def test_sharpened_draws_follow_the_sharpened_odds(self):
-        parameters = np.array([[0.0, 0.0, -6.0, 0.0, 1.5], [0.0, 6.0, -6.0, 1.0, 0.5], [-2.0, -6.0, 0.0, 0.0, 0.2]])
-        most, needed = 12, 5
-        bases = 2
-        curves = np.zeros((bases, bases, amounts.CURVES, amounts.PARAMETERS), np.float32)
-        curves[0, 1] = parameters
-        from ml.play.numpy_model import NumpyOutput
-
-        route_logits = np.full(1 + bases * bases, ILLEGAL, np.float32)
-        route_logits[1 + 0 * bases + 1] = 0.0  # the only choice: from base 0 to base 1
-        limits = np.zeros((bases, bases), np.float32)
-        output = NumpyOutput(route_logits, None, 0.0, curves, limits + (np.arange(4).reshape(2, 2) == 1) * most, limits + needed)
+        most = 12
+        curves = np.zeros((3, 3, 3))
+        curves[1] = [[-0.6, 6.0, 1.75], [-0.9, 13.0, 1.0], [-2.6, 5.0, 0.8]]  # log-weight, centre, width
+        route_logits = np.array([ILLEGAL, ILLEGAL, 0.0, ILLEGAL], np.float32)  # the only choice: route 1
+        output = NumpyOutput(route_logits, None, 0.0, curves, np.array([0, most, 0], np.float32))
         generator = np.random.default_rng(0)
-        drawn = np.bincount([choose(output, generator=generator, temperature=0.5).amount for _ in range(4000)], minlength=most + 1)[1:]
-        expected = on_grid(parameters, most, needed, most) ** 2
+        drawn = np.bincount([choose(output, generator=generator, temperature=0.5)[1] for _ in range(4000)], minlength=most + 1)[1:]
+        expected = on_grid(curves[1], most, most) ** 2
         expected /= expected.sum()
         np.testing.assert_allclose(drawn / drawn.sum(), expected, atol=0.03)
 

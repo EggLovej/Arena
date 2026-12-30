@@ -41,15 +41,9 @@ def choose(
     sharpen = 1.0 / temperature
     route = _pick(output.route_logits * sharpen, greedy, generator)
     if output.amount_curves is not None:
-        curves, most, needed = _free_amounts_for(output, route)
-        if greedy:
-            amount = amounts.most_likely(curves, most, needed)
-        elif sharpen != 1.0:
-            amount = amounts.sample_sharpened(curves, most, needed, sharpen, generator)
-        else:
-            amount = amounts.sample(curves, most, needed, generator)
+        amount = amounts.draw(*free_amounts_for(output, route), greedy, sharpen, generator)
     else:
-        amount = _pick(_amount_logits_for(output, route) * sharpen, greedy, generator)
+        amount = _pick(amount_logits_for(output, route) * sharpen, greedy, generator)
     return route, torch.where(route == 0, 0, amount)
 
 
@@ -58,10 +52,9 @@ def log_probability(output: ModelOutput, route: Tensor, amount: Tensor) -> Tenso
 
     route_part = log_softmax(output.route_logits, dim=1).gather(1, route[:, None])[:, 0]
     if output.amount_curves is not None:
-        curves, most, needed = _free_amounts_for(output, route)
-        amount_part = amounts.log_probability(curves, most, needed, amount.clamp(min=1))
+        amount_part = amounts.log_probability(*free_amounts_for(output, route), amount.clamp(min=1))
     else:
-        amount_logits = _amount_logits_for(output, route)
+        amount_logits = amount_logits_for(output, route)
         amount_part = log_softmax(amount_logits, dim=1).gather(1, amount[:, None])[:, 0]
     # Waiting has no amount, so only the first step counts.
     return route_part + torch.where(route == 0, 0.0, amount_part)
@@ -87,26 +80,21 @@ def entropy_parts(output: ModelOutput) -> tuple[Tensor, Tensor]:
     route_entropy = -(route_probability * route_log).sum(dim=1)
 
     if output.amount_curves is not None:
-        # Only for the usable routes: a table over every pair of bases and every amount would be huge.
+        # Only for the usable routes: a table over every route and every amount would be huge.
         # The list is padded for the Apple GPU; the padding counts for nothing.
-        position, source, target, real = readable_route_list(output.most > 0)
-        bases = output.most.shape[1]
-        per_route = amounts.entropy(
-            output.amount_curves[position, source, target],
-            output.most[position, source, target],
-            output.needed[position, source, target],
-        )
-        weight = route_probability[position, 1 + source * bases + target] * real
+        position, usable, real = readable_route_list(output.most > 0)
+        per_route = amounts.entropy(output.amount_curves[position, usable], output.most[position, usable])
+        weight = route_probability[position, 1 + usable] * real
         return route_entropy, torch.zeros_like(route_entropy).index_add(0, position, weight * per_route)
 
     amount_log = log_softmax(output.amount_logits, dim=-1)
-    amount_entropy = -(amount_log.exp() * amount_log).sum(dim=-1).flatten(start_dim=1)
+    amount_entropy = -(amount_log.exp() * amount_log).sum(dim=-1)
     # The amount only matters as often as its route is chosen.
     return route_entropy, (route_probability[:, 1:] * amount_entropy).sum(dim=1)
 
 
 def to_choices(route: Tensor, amount: Tensor, bases: int) -> list[SendChoice | None]:
-    """Choices as the action encoder expects them. ``bases`` is the batch's padded map size."""
+    """A ``PolicyValueModel``'s choices as the action encoder expects them. ``bases`` is the batch's padded map size."""
 
     choices: list[SendChoice | None] = []
     for column, option in zip(route.tolist(), amount.tolist()):
@@ -118,24 +106,17 @@ def to_choices(route: Tensor, amount: Tensor, bases: int) -> list[SendChoice | N
     return choices
 
 
-def _free_amounts_for(output: ModelOutput, route: Tensor) -> tuple[Tensor, Tensor, Tensor]:
-    """The curves, ``most`` and ``needed`` of each position's chosen route ("wait" borrows route 0's)."""
+def free_amounts_for(output: ModelOutput, route: Tensor) -> tuple[Tensor, Tensor]:
+    """The curves and the most units of each position's chosen route ("wait" borrows route 0's)."""
 
-    pair = (route - 1).clamp(min=0)
-    rows = torch.arange(len(route), device=route.device)
-    curves = output.amount_curves.flatten(start_dim=1, end_dim=2)[rows, pair]
-    most = output.most.flatten(start_dim=1)[rows, pair]
-    needed = output.needed.flatten(start_dim=1)[rows, pair]
-    return curves, most, needed
+    chosen = torch.arange(len(route), device=route.device), (route - 1).clamp(min=0)
+    return output.amount_curves[chosen], output.most[chosen]
 
 
-def _amount_logits_for(output: ModelOutput, route: Tensor) -> Tensor:
-    """The amount scores of each position's chosen route. [batch, amount options]"""
+def amount_logits_for(output: ModelOutput, route: Tensor) -> Tensor:
+    """The amount scores of each position's chosen route ("wait" borrows route 0's). [batch, amount options]"""
 
-    per_route = output.amount_logits.flatten(start_dim=1, end_dim=2)
-    # "Wait" borrows route 0's scores; callers ignore the result in that case.
-    pair = (route - 1).clamp(min=0)
-    return per_route[torch.arange(len(route), device=route.device), pair]
+    return output.amount_logits[torch.arange(len(route), device=route.device), (route - 1).clamp(min=0)]
 
 
 def _pick(logits: Tensor, greedy: bool, generator: torch.Generator | None) -> Tensor:

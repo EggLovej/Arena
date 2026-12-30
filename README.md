@@ -98,9 +98,9 @@ Before each build, `web/scripts/bundle-python.mjs` copies the files the game's
 that every file a match imports, with or without PyTorch, is listed.
 
 Neural bots play without PyTorch there: `games/graphite/ml/play/numpy_model.py`
-reads the checkpoint and runs the same network in numpy, and the tests check
-it gives the same moves. A bot that needs more than its own code (numpy, a
-checkpoint) says so through the game's `web_needs(bot_id)`.
+runs the same network in numpy, and the tests check it gives the same moves. A
+bot that needs more than its own code (numpy, a checkpoint) says so through the
+game's `web_needs(bot_id)`.
 
 Pyodide itself (about 15 MB the first time, then cached) comes from jsDelivr;
 set `NEXT_PUBLIC_PYODIDE_URL` at build time to serve it from elsewhere.

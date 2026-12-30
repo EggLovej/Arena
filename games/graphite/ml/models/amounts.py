@@ -23,8 +23,10 @@ belongs to 1 and everything above most - 1/2 to most. So the probabilities of
 1, 2, ..., most add up to exactly one, and every amount is one choice: no two
 choices send the same units.
 
-The network gives five numbers per curve (``PARAMETERS``); ``curves`` turns
-them into weights, centres and widths.
+The network gives five numbers per curve (``PARAMETERS``), and ``finish`` turns
+them into the curve's log-weight, centre and width. Everything else here takes
+finished curves, [..., curves, 3], and works for a network that places its
+curves another way too.
 """
 
 import torch
@@ -43,8 +45,8 @@ GRID_LIMIT = 256
 GRID_SIZES = (16, 32, 64, 128, GRID_LIMIT)
 
 
-def curves(parameters: Tensor, most: Tensor, needed: Tensor) -> tuple[Tensor, Tensor, Tensor]:
-    """Log-weights, centres and widths of the curves.
+def finish(parameters: Tensor, most: Tensor, needed: Tensor) -> Tensor:
+    """The finished curves, [..., curves, 3]: log-weight, centre and width of each.
 
     ``parameters`` is [..., curves, PARAMETERS]; ``most`` and ``needed`` are [...].
     """
@@ -54,43 +56,43 @@ def curves(parameters: Tensor, most: Tensor, needed: Tensor) -> tuple[Tensor, Te
     share = 2 * torch.sigmoid(parameters[..., 2])  # 0 to 2 times what a capture needs
     centre = fraction * most[..., None] + share * needed[..., None] + parameters[..., 3]
     width = softplus(parameters[..., 4]) + MIN_WIDTH
-    return log_weight, centre, width
+    return torch.stack((log_weight, centre, width), dim=-1)
 
 
-def log_probability(parameters: Tensor, most: Tensor, needed: Tensor, units: Tensor) -> Tensor:
+def log_probability(curves: Tensor, most: Tensor, units: Tensor) -> Tensor:
     """The log-probability of sending exactly ``units``, for each route given ([...] each)."""
 
-    log_weight, centre, width = curves(parameters, most, needed)
+    log_weight, centre, width = curves.unbind(dim=-1)
     per_curve = _log_area(units[..., None].to(centre.dtype), centre, width, most[..., None])
     return torch.logsumexp(log_weight + per_curve, dim=-1)
 
 
-def on_grid(parameters: Tensor, most: Tensor, needed: Tensor, size: int) -> Tensor:
+def on_grid(curves: Tensor, most: Tensor, size: int) -> Tensor:
     """Probabilities of sending 1, 2, ..., ``size`` units, for each route: [..., size].
 
     Amounts above a route's ``most`` get 0. Where ``most`` is larger than ``size``,
     the last cell holds everything from ``size`` up.
     """
 
-    units = torch.arange(1, size + 1, device=parameters.device, dtype=parameters.dtype)
+    units = torch.arange(1, size + 1, device=curves.device, dtype=curves.dtype)
     units = units.expand(*most.shape, size)
-    log_weight, centre, width = curves(parameters, most, needed)
+    log_weight, centre, width = curves.unbind(dim=-1)
     capped = most.clamp(max=size)[..., None, None]
     per_curve = _log_area(units[..., None], centre[..., None, :], width[..., None, :], capped)
     probability = torch.logsumexp(log_weight[..., None, :] + per_curve, dim=-1).exp()
     return probability * (units <= most[..., None])
 
 
-def entropy(parameters: Tensor, most: Tensor, needed: Tensor) -> Tensor:
+def entropy(curves: Tensor, most: Tensor) -> Tensor:
     """How undecided each route's amount is, in the same units as the route choice's entropy.
 
-    ``most`` and ``needed`` are [routes]. Most routes have only a few units, so each
+    ``most`` is [routes]. Most routes have only a few units, so each
     group of routes is worked out on the smallest grid of GRID_SIZES that holds it,
     and each group is padded to a ``padded_length``: learning on the Apple GPU then
     sees only a few tensor shapes (see ``padded_length``).
     """
 
-    result = torch.zeros_like(most, dtype=parameters.dtype)
+    result = torch.zeros_like(most, dtype=curves.dtype)
     group = torch.bucketize(most.clamp(max=GRID_LIMIT), most.new_tensor(GRID_SIZES))
     for number, size in enumerate(GRID_SIZES):
         index = (group == number).nonzero()[:, 0]
@@ -100,16 +102,26 @@ def entropy(parameters: Tensor, most: Tensor, needed: Tensor) -> Tensor:
         # The padding repeats the group's first route and counts for nothing.
         index = torch.cat((index, index[:1].expand(padded_length(count) - count)))
         real = torch.arange(len(index), device=index.device) < count
-        probability = on_grid(parameters[index], most[index], needed[index], size)
+        probability = on_grid(curves[index], most[index], size)
         per_route = -(probability * torch.log(probability.clamp(min=1e-30))).sum(dim=-1)
         result = result.index_add(0, index, per_route * real)
     return result
 
 
-def sample(parameters: Tensor, most: Tensor, needed: Tensor, generator: torch.Generator | None = None) -> Tensor:
+def draw(curves: Tensor, most: Tensor, greedy: bool, sharpen: float, generator: torch.Generator | None) -> Tensor:
+    """One amount per route: the most likely if ``greedy``, else by chance, every amount's odds raised to ``sharpen``."""
+
+    if greedy:
+        return most_likely(curves, most)
+    if sharpen != 1.0:
+        return sample_sharpened(curves, most, sharpen, generator)
+    return sample(curves, most, generator)
+
+
+def sample(curves: Tensor, most: Tensor, generator: torch.Generator | None = None) -> Tensor:
     """One amount per route, drawn by chance: first a curve by its weight, then a point on it."""
 
-    log_weight, centre, width = curves(parameters, most, needed)
+    log_weight, centre, width = curves.unbind(dim=-1)
     curve = torch.multinomial(log_weight.exp(), num_samples=1, generator=generator)
     centre, width = centre.gather(-1, curve)[..., 0], width.gather(-1, curve)[..., 0]
     uniform = torch.rand(centre.shape, generator=generator, device=centre.device).clamp(1e-7, 1 - 1e-7)
@@ -117,16 +129,14 @@ def sample(parameters: Tensor, most: Tensor, needed: Tensor, generator: torch.Ge
     return torch.minimum(point.round().clamp(min=1), most.clamp(min=1)).long()
 
 
-def sample_sharpened(
-    parameters: Tensor, most: Tensor, needed: Tensor, power: float, generator: torch.Generator | None = None
-) -> Tensor:
+def sample_sharpened(curves: Tensor, most: Tensor, power: float, generator: torch.Generator | None = None) -> Tensor:
     """One amount per route, drawn by chance with every amount's odds raised to ``power``.
 
     Above 1, the likelier amounts are drawn more often still (see ``policy.choose``).
     """
 
     size = int(max(most.max().item(), 1))
-    probability = on_grid(parameters, most, needed, size) ** power
+    probability = on_grid(curves, most, size) ** power
     # A route with nothing to send (where the choice was to wait) still needs something to
     # draw from; its amount is not used.
     probability[..., 0] += (probability.sum(dim=-1) == 0).to(probability.dtype)
@@ -134,11 +144,11 @@ def sample_sharpened(
     return drawn.reshape(most.shape) + 1
 
 
-def most_likely(parameters: Tensor, most: Tensor, needed: Tensor) -> Tensor:
+def most_likely(curves: Tensor, most: Tensor) -> Tensor:
     """The single most likely amount per route, for greedy play."""
 
     size = int(max(most.max().item(), 1))
-    return on_grid(parameters, most, needed, size).argmax(dim=-1) + 1
+    return on_grid(curves, most, size).argmax(dim=-1) + 1
 
 
 def starting_biases(curves: int = CURVES) -> Tensor:
