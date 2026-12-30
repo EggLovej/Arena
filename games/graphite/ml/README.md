@@ -89,10 +89,10 @@ In the browser numpy multiplies matrices slowly, so `play/products.py` does it t
 ## The rules in C
 
 `engine.c` repeats the rules of `game.py` for many matches at once, and works out what the networks
-are shown of the next seconds: every base's future, the units landing on it, and what a capture
-takes. `engine.py` compiles it on first use, so it needs a C compiler (`cc`): Linux usually has one,
-and on a Mac `xcode-select --install` adds it. A change to the rules has to be made in both;
-`tests/test_engine.py` fails until it is.
+are shown of a position: every base's next seconds, the units landing on it, what a capture takes, and
+how far the nearest rival is. `engine.py` compiles it on first use, so it needs a C compiler (`cc`):
+Linux usually has one, and on a Mac `xcode-select --install` adds it. A change to the rules has to be
+made in both; `tests/test_engine.py` fails until it is.
 
 ## Networks that answer for every player at once
 
