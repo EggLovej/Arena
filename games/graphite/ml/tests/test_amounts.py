@@ -66,6 +66,10 @@ class AmountTests(unittest.TestCase):
                 spread = (expected * (1 - expected) / count).sqrt()
                 self.assertTrue(((counts - expected).abs() <= 5 * spread + 1e-3).all(), (power, row))
 
+    def test_a_very_sharp_draw_gives_the_likeliest_amount(self):
+        likeliest = on_grid(self.curves, self.most, 300).argmax(dim=1) + 1
+        self.assertEqual(sample_sharpened(self.curves, self.most, 1000.0).tolist(), likeliest.tolist())
+
     def test_a_sharpened_draw_where_nothing_can_be_sent_gives_one(self):
         # Where the choice was to wait, the amount is drawn anyway and then not used.
         drawn = sample_sharpened(self.curves[:2], torch.tensor([0.0, 3.0]), 2.0)

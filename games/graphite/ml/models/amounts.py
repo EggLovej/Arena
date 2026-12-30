@@ -139,7 +139,9 @@ def sample_sharpened(curves: Tensor, most: Tensor, power: float, generator: torc
     """
 
     size = int(max(most.max().item(), 1))
-    probability = on_grid(curves, most, size) ** power
+    probability = on_grid(curves, most, size)
+    # The likeliest amount gets 1, or a high power could leave nothing to draw from.
+    probability = (probability / probability.amax(dim=-1, keepdim=True)) ** power
     drawn = torch.multinomial(probability.reshape(-1, size), num_samples=1, generator=generator)
     return drawn.reshape(most.shape) + 1
 

@@ -1,4 +1,4 @@
-"""Processes that play matches side by side, for training (rollout.py) and for measuring (ml/evaluation/)."""
+"""Processes that play matches side by side: for training, for measuring, and as opponents."""
 
 import multiprocessing
 import os
