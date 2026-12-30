@@ -10,6 +10,8 @@ GREEN = 2
 # Every player a map can seat, in seat order: up to 32. Red, Blue and Green keep the ids
 # the maps and replays already use; the fourth to the thirty-second player are 3 to 31.
 PLAYERS = (RED, BLUE, GREEN, *range(3, 32))
+# Seconds of game time before a match is a draw, on a map that sets no limit of its own.
+MATCH_SECONDS = 180.0
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,7 @@ class GameView:
     bases: tuple[BaseView, ...]
     edges: tuple[EdgeView, ...]
     fleets: tuple[FleetView, ...]
+    time_limit: float = MATCH_SECONDS  # seconds of game time before the match is a draw
 
     def get_base(self, base_id: str) -> BaseView:
         for base in self.bases:
