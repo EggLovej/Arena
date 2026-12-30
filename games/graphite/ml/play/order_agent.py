@@ -71,9 +71,11 @@ def draw(network, engine: Engine, position: np.ndarray, player: int, **how) -> l
     source, holder, units = (start[name][0] for name in ("source", "holder", "units"))
     look = network.look(network.inputs(engine, position))
     sent, taken, orders = np.zeros(len(source), np.float32), np.zeros(len(source), np.float32), []
+    kept = holder > 0  # no order has left the source too weak for an attack
     for order in range(network.orders):
-        left = np.maximum(units[order] - taken, 0)
-        most = np.where((holder > 0) & (sent == 0), left, 0)
+        left = units[order] - taken
+        kept &= left >= 0
+        most = np.where(kept & (sent == 0), left, 0)
         scores = network.score(look, order, most[None], sent[None])
         allowed = (holder == player) & (most > 0)
         logits = np.append(scores.wait[0, player - 1], np.where(allowed, scores.route[0], ILLEGAL))

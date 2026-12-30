@@ -12,21 +12,29 @@ from ml.engine import Engine
 from ml.looks import launches, stack
 from ml.map_generator import generate_map
 from ml.models.orders import draw, measure
+from ml.networks.tempo.network import Network as Tempo
+from ml.networks.tempo.numpy_network import NumpyNetwork as NumpyTempo
 from ml.play.order_agent import OrderAgent
 from ml.play.order_agent import draw as numpy_draw
 from ml.tests import example_network
 from ml.tests.test_engine import crossing
 
 
-NETWORKS = (example_network,)  # a new folder in ml/networks/ joins here
+EXAMPLE = (example_network.Network, example_network.NumpyNetwork)
+NETWORKS = (
+    EXAMPLE,
+    (Tempo, NumpyTempo),
+    # A new folder in ml/networks/ joins here.
+)
 
 
-def build(module):
+def build(pair):
     """The network with random weights, the same every time, and its numpy copy."""
 
+    Network, NumpyNetwork = pair
     torch.manual_seed(0)
-    network = module.Network().eval()
-    return network, module.NumpyNetwork({name: weight.numpy() for name, weight in network.state_dict().items()})
+    network = Network().eval()
+    return network, NumpyNetwork({name: weight.numpy() for name, weight in network.state_dict().items()})
 
 
 def tensors(arrays):
@@ -152,7 +160,7 @@ class NetworkTests(unittest.TestCase):
         """In PyTorch and in numpy: the ten lists a player draws most often, against their probabilities.
         That is up to the shared code, so one network is enough."""
 
-        (network, copy), engine, draws = build(example_network), self.engines[0], 6000
+        (network, copy), engine, draws = build(EXAMPLE), self.engines[0], 6000
         position = engine.start(1)
         inputs, start = (
             tensors({name: np.repeat(array, draws, axis=0) for name, array in arrays.items()})

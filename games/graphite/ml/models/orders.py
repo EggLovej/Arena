@@ -64,13 +64,15 @@ class _Lists:
         self.open = launches["players"]  # [looks, players]: whose list goes on
         self.sent = torch.zeros_like(launches["units"][:, 0])  # [looks, routes]: units ordered along each
         self.taken = torch.zeros_like(self.sent)  # and from its source, along any route
+        self.kept = launches["holder"] > 0  # [looks, routes]: no order has left the source too weak for an attack
 
     def next_output(self, order: int) -> ModelOutput:
         """The network's scores for the next order, one row per player of every look."""
 
         holder = self.launches["holder"]
-        left = (self.launches["units"][:, order] - self.taken).clamp(min=0)
-        most = torch.where((holder > 0) & (self.sent == 0), left, 0)
+        left = self.launches["units"][:, order] - self.taken
+        self.kept = self.kept & (left >= 0)
+        most = torch.where(self.kept & (self.sent == 0), left, 0)
         scores = self.network.score(self.look, order, most, self.sent)
 
         players = self.open.shape[1]

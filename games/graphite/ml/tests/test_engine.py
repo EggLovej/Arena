@@ -149,6 +149,15 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(travel[1].tolist(), [6, 0, 12, 7, 12])
         np.testing.assert_array_equal(travel, travel.T)
 
+    def test_the_way_to_rivals_leads_to_the_nearest_base_of_somebody_else(self):
+        engine, positions = self.busy_positions(generate_map(5, players=3).definition)
+        ticks = engine.to_rivals(positions)
+        for position, found in zip(positions, ticks):
+            for owner in range(4):
+                rivals = (position["owner"] > 0) & (position["owner"] != owner)
+                np.testing.assert_array_equal(found[owner], engine.travel[:, rivals].min(axis=1, initial=np.inf))
+        self.assertGreater(len(np.unique(ticks)), 2)
+
     def test_landings_hold_every_fleet_in_its_window(self):
         engine, positions = self.busy_positions(generate_map(5, players=2).definition)
         width, windows = 5, 1 + engine.flight.max() // 5

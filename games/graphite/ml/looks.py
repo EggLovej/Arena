@@ -81,3 +81,20 @@ def stack(parts: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
             whole[(slice(row, row + len(array)), *map(slice, array.shape[1:]))] = array
             row += len(array)
     return batch
+
+
+def table(shape: tuple[int, int], *columns: float | np.ndarray) -> np.ndarray:
+    """A table of what a network reads, [*shape, columns], from numbers or arrays that fit the shape."""
+
+    whole = np.empty((*shape, len(columns)), np.float32)
+    for number, column in enumerate(columns):
+        whole[..., number] = column
+    return whole
+
+
+def against_the_strongest(amounts: np.ndarray) -> np.ndarray:
+    """Every player's share of what they and their strongest rival have together, [..., players]: 0.5 is level."""
+
+    rivals = np.where(np.eye(amounts.shape[-1], dtype=bool), 0, amounts[..., None, :]).max(axis=-1)
+    both = amounts + rivals
+    return np.divide(amounts, both, out=np.full_like(both, 0.5), where=both > 0)

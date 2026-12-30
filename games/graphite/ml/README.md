@@ -89,10 +89,10 @@ In the browser numpy multiplies matrices slowly, so `play/products.py` does it t
 ## The rules in C
 
 `engine.c` repeats the rules of `game.py` for many matches at once, and works out what the networks
-are shown of the next seconds: every base's future, the units landing on it, and what a capture
-takes. `engine.py` compiles it on first use, so it needs a C compiler (`cc`): Linux usually has one,
-and on a Mac `xcode-select --install` adds it. A change to the rules has to be made in both;
-`tests/test_engine.py` fails until it is.
+are shown of a position: every base's next seconds, the units landing on it, what a capture takes, and
+how far the nearest rival is. `engine.py` compiles it on first use, so it needs a C compiler (`cc`):
+Linux usually has one, and on a Mac `xcode-select --install` adds it. A change to the rules has to be
+made in both; `tests/test_engine.py` fails until it is.
 
 ## Networks that answer for every player at once
 
@@ -118,8 +118,9 @@ ticks), allows two from update 401 on and five from 801 on. A run saves the runn
 which is also what plays. The metrics count the seconds of playing and learning, so `--updates 1
 --evaluation-maps 0` measures the speed of a machine.
 
-A new network is a folder, `networks/<name>/`, listed in `tests/test_networks.py`: the test it has to
-pass. `tests/example_network.py` is the smallest one, to start from.
+A network is a folder, `networks/<name>/`, listed in `tests/test_networks.py`: the test it has to
+pass. `tests/example_network.py` is the smallest one, to start from. `networks/tempo/` looks every half
+second and then gives each player up to five orders; it has not been trained yet.
 
 ## Rules the code keeps
 
@@ -169,6 +170,7 @@ encoding/, map_generator/   what the network sees and can do, the maps it plays 
 engine.py, engine.c         the rules for many matches at once, and their forecasts
 looks.py                    what a network that answers for every player at once reads and gives back
 models/                     the playing network and its checkpoints
+networks/                   the networks that answer for every player at once
 play/                       networks as players: names, agents (PyTorch and numpy), rollouts, inference, Beast
 training/                   trainers (imitation, selfplay, all_seats), what they share, and their charts
 evaluation/                 evaluate and compare

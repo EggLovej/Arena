@@ -28,11 +28,10 @@ from ml.encoding.state_encoder import (
     feature_columns,
 )
 from ml.play.numpy_checkpoint import read_checkpoint
-from ml.play.numpy_policy import ILLEGAL, NumpyOutput, finish, softmax
-from ml.play.products import multiply
+from ml.play.numpy_layers import NumpyLayers, relu
+from ml.play.numpy_policy import ILLEGAL, NumpyOutput, finish
 
 
-LAYER_NORM_EPSILON = 1e-5  # PyTorch's default
 CURVES = 3  # as ml/models/amounts.py
 PARAMETERS = 5
 
@@ -55,16 +54,16 @@ DEFAULTS = {
 _OWNER_LABEL = BASE_FEATURES.index("owner_label")
 
 
-class NumpyModel:
+class NumpyModel(NumpyLayers):
     """A saved graph transformer, ready to score positions."""
 
     def __init__(self, config: dict, weights: dict[str, np.ndarray]):
+        super().__init__(weights)
         self.config = {**DEFAULTS, **config}
         if self.config["feature_set"]:
             for table, columns in feature_columns(self.config["feature_set"]).items():
                 self.config[table] = len(columns)
         self.columns = feature_columns(self.config["feature_set"]) if self.config["feature_set"] else None
-        self.weights = {name: np.asarray(weight, dtype=np.float32) for name, weight in weights.items()}
 
     @property
     def free_amounts(self) -> bool:
@@ -112,30 +111,30 @@ class NumpyModel:
             pairs.append(((label[:, None] == label[None, :]) & (label[:, None] > 0)).astype(np.float32)[..., None])
         pairs = np.concatenate(pairs, axis=-1)
         # One attention nudge per layer and head: [layers, heads, listener, speaker].
-        bias = self._linear("pair_bias.2", _relu(self._linear("pair_bias.0", pairs)))
+        bias = self.two_layers("pair_bias", pairs)
         bias = bias.reshape(bases, bases, config["layers"], heads).transpose(2, 3, 0, 1)
 
-        described = self._linear("embed_bases", self._read(state.base_features, "base_features"))
-        described = described + self._linear("embed_globals", self._read(state.global_features, "global_features"))
+        described = self.linear("embed_bases", self._read(state.base_features, "base_features"))
+        described = described + self.linear("embed_globals", self._read(state.global_features, "global_features"))
         for layer in range(config["layers"]):
-            described = self._attention_block(f"blocks.{layer}", described, bias[layer])
-        described = self._layer_norm("final_norm", described)
+            described = self.attention_block(f"blocks.{layer}", described, bias[layer])
+        described = self.layer_norm("final_norm", described)
 
         # Only the usable routes are scored; every other one is illegal.
         source, target = np.nonzero(usable)
-        judged = _relu(
-            self._linear("as_source", described)[source]
-            + self._linear("as_target", described)[target]
-            + self._linear("as_pair", pairs[source, target])
+        judged = relu(
+            self.linear("as_source", described)[source]
+            + self.linear("as_target", described)[target]
+            + self.linear("as_pair", pairs[source, target])
         )
         for layer in range(config["route_layers"] - 1):
-            judged = _relu(self._linear(f"route_thinking.{2 * layer}", judged))
-        scored = self._linear("route_out", judged)
+            judged = relu(self.linear(f"route_thinking.{2 * layer}", judged))
+        scored = self.linear("route_out", judged)
         listed = source * bases + target
 
         summary = described.mean(axis=0)
-        wait = self._linear("wait_out.2", _relu(self._linear("wait_out.0", summary)))[0]
-        value = float(np.tanh(self._linear("value_out.2", _relu(self._linear("value_out.0", summary)))[0]))
+        wait = self.two_layers("wait_out", summary)[0]
+        value = float(np.tanh(self.two_layers("value_out", summary)[0]))
         route_logits = np.full(1 + bases * bases, ILLEGAL, np.float32)
         route_logits[0] = wait
         route_logits[1 + listed] = scored[:, 0]
@@ -151,34 +150,9 @@ class NumpyModel:
         amount_logits[listed, :known] = np.where(allowed[source, target, :known], scored[:, 1:], ILLEGAL)
         return NumpyOutput(route_logits, amount_logits, value)
 
-    def _attention_block(self, name: str, described: np.ndarray, bias: np.ndarray) -> np.ndarray:
-        bases, width = described.shape
-        heads = self.config["heads"]
-        size = width // heads
-        parts = self._linear(f"{name}.query_key_value", self._layer_norm(f"{name}.norm_before_attention", described))
-        query, key, value = parts.reshape(bases, 3, heads, size).transpose(1, 2, 0, 3)  # each [heads, bases, size]
-        scores = multiply(query, key.transpose(0, 2, 1)) / np.sqrt(np.float32(size)) + bias
-        heard = multiply(softmax(scores), value)
-        described = described + self._linear(f"{name}.after_attention", heard.transpose(1, 0, 2).reshape(bases, width))
-        thought = self._linear(f"{name}.thinking.0", self._layer_norm(f"{name}.norm_before_thinking", described))
-        return described + self._linear(f"{name}.thinking.2", _relu(thought))
-
-    def _linear(self, name: str, values: np.ndarray) -> np.ndarray:
-        return multiply(values, self.weights[f"{name}.weight"].T) + self.weights[f"{name}.bias"]
-
-    def _layer_norm(self, name: str, values: np.ndarray) -> np.ndarray:
-        mean = values.mean(axis=-1, keepdims=True)
-        variance = ((values - mean) ** 2).mean(axis=-1, keepdims=True)
-        normal = (values - mean) / np.sqrt(variance + LAYER_NORM_EPSILON)
-        return normal * self.weights[f"{name}.weight"] + self.weights[f"{name}.bias"]
-
     def _read(self, values: np.ndarray, table: str) -> np.ndarray:
         """The columns of one input table that this network reads."""
 
         if self.columns is not None:
             return values[..., list(self.columns[table])]
         return values[..., : self.config[table]]
-
-
-def _relu(values: np.ndarray) -> np.ndarray:
-    return np.maximum(values, 0)
