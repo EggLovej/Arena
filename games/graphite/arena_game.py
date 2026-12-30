@@ -255,7 +255,8 @@ class GraphiteGame:
         return WebPerson(PLAYER_OF[seat])
 
     def web_needs(self, bot_id: str) -> dict:
-        """The networks play through numpy in the browser, from their committed checkpoints."""
+        """The networks play through numpy in the browser, from their committed checkpoints, with
+        matrix products of their own (ml/play/products.py)."""
 
         if bot_id == "neural_ai":
             checkpoint = Path(os.environ["NEURAL_AI_CHECKPOINT"])
@@ -264,7 +265,8 @@ class GraphiteGame:
             checkpoint = ROOT / player.removeprefix("network:").partition("?")[0]
         else:
             return {}
-        return {"packages": ["numpy"], "files": [checkpoint.resolve().relative_to(ROOT).as_posix()]}
+        files = [checkpoint.resolve().relative_to(ROOT).as_posix(), "ml/play/products.wasm"]
+        return {"packages": ["numpy"], "files": files}
 
     def themes(self) -> tuple[dict, ...]:
         others = sorted(path for path in THEME_FILE.parent.glob("*.json") if path != THEME_FILE)

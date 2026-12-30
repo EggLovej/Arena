@@ -1,3 +1,4 @@
+import ctypes
 import os
 import pickle
 import subprocess
@@ -23,6 +24,7 @@ from ml.play.numpy_agent import NumpyAgent
 from ml.play.numpy_checkpoint import read_checkpoint
 from ml.play.numpy_model import NumpyModel
 from ml.play.numpy_policy import NumpyOutput, choose, finish, on_grid
+from ml.play.products import multiply, multiply_in_c
 from ml.tests.test_models import positions
 
 
@@ -137,6 +139,20 @@ class NumpyModelTests(unittest.TestCase):
                 route, amount = torch_choose(expected, greedy=True)
                 chosen = choose(model(state, legal), greedy=True)
                 self.assertEqual(chosen, (int(route), int(amount)))
+
+
+class ProductTests(unittest.TestCase):
+    def test_products_in_c_are_numpys(self):
+        # The browser plays with products.wasm, which web/src/lib/products.test.ts checks; this is its source.
+        random = np.random.default_rng(0)
+        with tempfile.TemporaryDirectory() as folder:
+            built = Path(folder) / "products.so"
+            subprocess.run(["cc", "-O3", "-shared", "-fPIC", ROOT / "ml" / "play" / "products.c", "-o", built], check=True)
+            library = ctypes.CDLL(str(built))
+            # Vectors, a table and no rows at all times a matrix, then attention's two stacks of matrices.
+            for a, b in (((5,), (3, 5)), ((6, 7, 5), (17, 5)), ((0, 5), (3, 5)), ((4, 9, 16), (4, 9, 16)), ((4, 9, 9), (4, 16, 9))):
+                a, b = random.normal(size=a).astype(np.float32), random.normal(size=b).astype(np.float32).swapaxes(-1, -2)
+                np.testing.assert_allclose(multiply_in_c(library, a, b), multiply(a, b), rtol=1e-4, atol=1e-5)
 
 
 class FreeAmountTests(unittest.TestCase):

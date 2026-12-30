@@ -86,7 +86,7 @@ async function start({ id, map, lineup, seed, tickSeconds: seconds }) {
     await pyodide.loadPackage(needs.packages, { messageCallback: () => {} });
   }
   for (const [number, file] of needs.files.entries()) {
-    progress(needs.files.length > 1 ? `Loading the bots' networks (${number + 1} of ${needs.files.length})` : "Loading the bot's network");
+    progress(`Loading the bots (${number + 1} of ${needs.files.length})`);
     const response = await fetch(files + file);
     if (!response.ok) throw new Error(`${file} could not be loaded (${response.status}).`);
     const target = `/arena/games/${game}/${file}`;

@@ -83,6 +83,9 @@ The website plays the bots in the visitor's browser, where PyTorch cannot run, s
 `choose` (`models/policy.py`) and `models/amounts.py`. A change to one has to be made in its copy
 too; `tests/test_numpy_model.py` fails until it is.
 
+In the browser numpy multiplies matrices slowly, so `play/products.py` does it there with
+`play/products.c`, built into `play/products.wasm`. Its docstring has the command that builds it.
+
 ## The rules in C
 
 `engine.c` repeats the rules of `game.py` for many matches at once, and works out what the networks

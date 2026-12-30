@@ -29,6 +29,7 @@ from ml.encoding.state_encoder import (
 )
 from ml.play.numpy_checkpoint import read_checkpoint
 from ml.play.numpy_policy import NumpyOutput, finish, softmax
+from ml.play.products import multiply
 
 
 ILLEGAL = -1e9  # as ml/models/interface.py
@@ -157,14 +158,14 @@ class NumpyModel:
         size = width // heads
         parts = self._linear(f"{name}.query_key_value", self._layer_norm(f"{name}.norm_before_attention", described))
         query, key, value = parts.reshape(bases, 3, heads, size).transpose(1, 2, 0, 3)  # each [heads, bases, size]
-        scores = query @ key.transpose(0, 2, 1) / np.sqrt(np.float32(size)) + bias
-        heard = softmax(scores) @ value
+        scores = multiply(query, key.transpose(0, 2, 1)) / np.sqrt(np.float32(size)) + bias
+        heard = multiply(softmax(scores), value)
         described = described + self._linear(f"{name}.after_attention", heard.transpose(1, 0, 2).reshape(bases, width))
         thought = self._linear(f"{name}.thinking.0", self._layer_norm(f"{name}.norm_before_thinking", described))
         return described + self._linear(f"{name}.thinking.2", _relu(thought))
 
     def _linear(self, name: str, values: np.ndarray) -> np.ndarray:
-        return values @ self.weights[f"{name}.weight"].T + self.weights[f"{name}.bias"]
+        return multiply(values, self.weights[f"{name}.weight"].T) + self.weights[f"{name}.bias"]
 
     def _layer_norm(self, name: str, values: np.ndarray) -> np.ndarray:
         mean = values.mean(axis=-1, keepdims=True)
