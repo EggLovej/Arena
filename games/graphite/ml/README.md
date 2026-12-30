@@ -105,18 +105,20 @@ All of them share the rest:
 - `play/order_agent.py` plays the network in a match. It always uses the network's numpy copy, and
   `engine.c` for the inputs.
 - `training/all_seats.py` trains the network by playing itself in every seat, and `ml evaluate` plays the
-  files it saves like any other checkpoint.
+  files it saves like any other checkpoint. (`ml compare` rates only runs of the two older trainers.)
 
 ```bash
 .venv/bin/python -m ml train all_seats --run first --model NAME --updates 2000 --ramp 1:5:1 401:5:2 801:5:5
 .venv/bin/python -m ml evaluate --candidate "network:ml/runs/first/latest.pt?temperature=0.2" --opponents beast_ai
 ```
 
-`NAME` is the network's folder. Its matches never stop: where one ends, another begins, and after every 128
-looks at each of 1,024 of them the network learns. The ramp starts with one order after each look (every 5
-ticks), allows two from update 401 on and five from 801 on. A run saves the running average of its weights,
-which is also what plays. The metrics count the seconds of playing and learning, so `--updates 1
---evaluation-maps 0` measures the speed of a machine.
+`NAME` is the network's folder. Its matches never stop: where one ends, another begins, and after every
+128 looks at each of 1,024 of them the network learns. The ramp starts with one order after each look
+(every 5 ticks), allows two from update 401 on and five from 801 on. A run saves the running average of
+its weights, which is also what plays. A network also learns to foresee who holds each base 30 s later,
+which takes recordings longer than that: one that looks every tick wants `--matches 256 --looks 512`. The
+metrics count the seconds of playing and learning, so `--updates 1 --evaluation-maps 0` measures the
+speed of a machine.
 
 A network is a folder, `networks/<name>/`, listed in `tests/test_networks.py`: the test it has to
 pass. `tests/example_network.py` is the smallest one, to start from. `networks/tempo/` looks every half
