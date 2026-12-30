@@ -36,7 +36,7 @@ from loading import available_maps, load_map
 
 from ml.map_generator import generate_map
 from ml.play.players import UNTRAINED, Controller, load_player
-from ml.play.workers import start_workers
+from ml.play.workers import worker_context
 
 
 # Generated maps from these seeds are for evaluation only. Training must draw
@@ -156,7 +156,7 @@ def evaluate(
             if on_progress:
                 on_progress(results, len(plans))
     else:
-        with start_workers(workers) as pool:
+        with worker_context().Pool(workers) as pool:
             for result in pool.imap_unordered(_play, jobs):
                 results.append(result)
                 if on_progress:

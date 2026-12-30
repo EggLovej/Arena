@@ -61,7 +61,7 @@ from ml.map_generator import generate_map
 from ml.models import PolicyValueModel, build_model, name_of
 from ml.play.inference import BufferShape, InferenceServer, LocalInference, RemoteInference, Request
 from ml.play.players import keeps_memory, load_player
-from ml.play.workers import start_workers
+from ml.play.workers import worker_context
 
 
 WAIT = -1  # stored in place of a source, target, and amount when the choice was to wait
@@ -326,7 +326,7 @@ class RolloutPool:
         # worker's positions in batches there (see ml/play/inference.py). Without one, each
         # worker runs its own copy of the models on its CPU core.
         self.inference_device = inference_device
-        self._pool = start_workers(self.workers)
+        self._pool = worker_context().Pool(self.workers)
         self._manager = None  # started on first use, for reporting finished games (see ``play``)
 
     def play(
