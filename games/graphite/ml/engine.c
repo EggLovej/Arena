@@ -4,6 +4,7 @@
  * Players are numbered from 1 in seat order; 0 is neutral. Units are added in game.py's order, so
  * even their rounding is the same.
  */
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -142,6 +143,21 @@ void landings(const Map *m, const void *positions, int count, int windows, int w
             int row = s.fleets[f].target * m->players + s.fleets[f].owner - 1;
             if (s.fleets[f].units && window < windows) units[row * windows + window] += s.fleets[f].units;
         }
+    }
+}
+
+/* `travel` is the ticks from every base to every other, the same both ways. */
+void to_rivals(const Map *m, const void *positions, int count, const float *travel, float *ticks) {
+    for (int i = 0; i < count; i++, ticks += (m->players + 1) * m->bases) {
+        Position s = position_at(m, positions, i);
+        for (int n = 0; n < (m->players + 1) * m->bases; n++) ticks[n] = INFINITY;
+        for (int there = 0; there < m->bases; there++)
+            for (int owner = 0; owner <= m->players; owner++) {
+                if (!s.owner[there] || s.owner[there] == owner) continue;
+                const float *way = travel + there * m->bases;
+                float *nearest = ticks + owner * m->bases;
+                for (int b = 0; b < m->bases; b++) if (way[b] < nearest[b]) nearest[b] = way[b];
+            }
     }
 }
 
