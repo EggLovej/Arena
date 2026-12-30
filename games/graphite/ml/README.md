@@ -123,7 +123,7 @@ Wherever a player is named (evaluate, compare, a trainer's opponents, `ml beast`
 |---|---|---|
 | `train` | Train a network: `imitation` or `selfplay` | `-m ml train selfplay --run demo --init random` |
 | `tensorboard` | Training curves in TensorBoard, in the browser: several runs in one chart, smoothing, log scale, x-axis by round or hours (reads the runs' logs only) | `-m ml tensorboard --run free_scratch --run free_old_entropy` |
-| `evaluate` | Play a player against opponents on fresh maps | `-m ml evaluate --candidate ml/runs/latest.pt --skip-generated 30` |
+| `evaluate` | Play a player against opponents on fresh maps (`--players 2 3 4`: with more players too, the opponent in every other seat) | `-m ml evaluate --candidate ml/runs/latest.pt --skip-generated 30` |
 | `compare` | Rate the saved rounds of several runs on one scale (live board while it plays) | `-m ml compare --name a_vs_b --run "a/seed 0=ml/runs/a" --run "b/seed 0=ml/runs/b" --rounds 0 50 100` |
 | `beast` | Show or change who Beast AI (Apex, our strongest player) is | `-m ml beast set "network:..." --why "..."` |
 | `rollout` | Play many games at once, report speed | `-m ml rollout --seats untrained strategic_ai --games 64` |
