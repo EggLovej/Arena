@@ -47,15 +47,16 @@ class PlacementTests(unittest.TestCase):
         def attack(state):
             return SendAction("left", "right", 20) if state.tick == 0 else None
 
-        won = play_match(duel_map(), attack, wait)
-        self.assertEqual(placements(won, {BLUE: won.tick}), {RED: 1.0, BLUE: -1.0})
+        won, results = play_match(duel_map(), (attack, wait))
+        self.assertEqual(results, {RED: 1.0, BLUE: -1.0})
         self.assertLess(won.time_seconds, 1.0)
 
-        timed_out = play_match(duel_map(), wait, wait, max_seconds=2.0)
-        self.assertEqual(placements(timed_out, {}), {RED: 0.0, BLUE: 0.0})
+        timed_out, results = play_match(duel_map(), (wait, wait), max_seconds=2.0)
+        self.assertEqual(results, {RED: 0.0, BLUE: 0.0})
         self.assertAlmostEqual(timed_out.time_seconds, 2.0)
         # A map with a time limit of its own keeps it.
-        self.assertAlmostEqual(play_match(replace(duel_map(), time_limit=3.0), wait, wait, max_seconds=2.0).time_seconds, 3.0)
+        longer, _ = play_match(replace(duel_map(), time_limit=3.0), (wait, wait), max_seconds=2.0)
+        self.assertAlmostEqual(longer.time_seconds, 3.0)
 
     def test_more_players_are_ranked_by_knockout_then_production(self):
         game = Game(load_map("triangle"))
@@ -95,32 +96,35 @@ class SummaryTests(unittest.TestCase):
 
 
 class EvaluateTests(unittest.TestCase):
-    def test_evaluation_maps_are_two_player_and_reserved(self):
+    def test_evaluation_maps_seat_the_players_and_are_reserved(self):
         maps = evaluation_maps(generated_maps=5)
         bundled = [key for map_set, key in maps if map_set == "bundled"]
         generated = [int(key) for map_set, key in maps if map_set == "generated"]
         self.assertIn("classic", bundled)
         self.assertNotIn("triangle", bundled)
+        self.assertIn(("bundled", "triangle"), evaluation_maps(players=3))
         self.assertFalse(any(name.startswith("generated_") for name in bundled))
         self.assertEqual(generated, list(range(FIRST_EVALUATION_SEED, FIRST_EVALUATION_SEED + 5)))
         # Skipping the usual maps reaches fresh ones.
         fresh = evaluation_maps(5, bundled_maps=False, skip_generated=30)
         self.assertEqual(fresh, [("generated", str(FIRST_EVALUATION_SEED + 30 + i)) for i in range(5)])
 
-    def test_every_pairing_is_played_from_both_seats(self):
+    def test_every_pairing_is_played_from_every_seat(self):
         seen = []
         evaluation = evaluate(
             "strategic_ai",
             opponents=["aggressive_ai", "careful_ai"],
-            generated_maps=3,
+            generated_maps=2,
             bundled_maps=False,
             workers=1,
+            players=(2, 3),
             on_progress=lambda results, total: seen.append((len(results), total)),
         )
-        self.assertEqual(len(evaluation.results), 2 * 3 * 2)
-        self.assertEqual(seen, [(count, 12) for count in range(1, 13)])
-        seats = {(r.plan.opponent, r.plan.map_key, r.plan.candidate_seat) for r in evaluation.results}
-        self.assertEqual(len(seats), 12)
+        games = 2 * 2 * (2 + 3)  # opponents, maps and seats
+        self.assertEqual(seen, [(count, games) for count in range(1, games + 1)])
+        plans = {(r.plan.opponent, r.plan.map_key, r.plan.players, r.plan.candidate_seat) for r in evaluation.results}
+        self.assertEqual(len(plans), games)
+        self.assertIn("with 3 players", evaluation.table())
         # The strongest scripted AI should clearly beat the two simple ones.
         self.assertGreater(evaluation.summary().score, 0.7)
 

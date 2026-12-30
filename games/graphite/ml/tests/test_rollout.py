@@ -149,7 +149,7 @@ class RolloutTests(unittest.TestCase):
     def test_scripted_games_match_the_plain_game_loop(self):
         records = play_games(matchups("strategic_ai", "aggressive_ai", record=False), max_seconds=60)
         for record in records:
-            reference = play_match(record.matchup.map, load_ai("strategic_ai"), load_ai("aggressive_ai"), 60)
+            reference, _ = play_match(record.matchup.map, (load_ai("strategic_ai"), load_ai("aggressive_ai")), 60)
             self.assertEqual((record.winner, record.ticks), (reference.winner(), reference.tick))
             self.assertEqual(record.trajectories, [])
 
@@ -269,6 +269,9 @@ class RolloutTests(unittest.TestCase):
         ends = {trajectory.seat: trajectory.end_tick for trajectory in record.trajectories}
         self.assertEqual(ends, {RED: 1053, BLUE: 572, GREEN: 737, 3: 1053})
         self.assertEqual(replay(record).winner(), RED)
+        # The plain game loop, which ``ml evaluate`` plays with, places them the same.
+        _, results = play_match(record.matchup.map, [load_ai(seat.player) for seat in lineup])
+        self.assertEqual(results, record.results)
 
     def test_the_same_seed_or_greedy_play_gives_the_same_games(self):
         def play(**settings):

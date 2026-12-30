@@ -1,10 +1,9 @@
 """Measure a player against fixed opponents on fixed maps.
 
-The maps are ones training never sees: the hand-made 1v1 maps in ``maps/``
-plus generated maps from seeds reserved for evaluation. Every pairing is
-played from every seat, so an unfair map cannot flatter any side. A trainer's
-network is also measured with more players (``evaluate_model``): it takes one
-seat, the opponent all the others.
+The maps are ones training never sees: the hand-made maps in ``maps/`` plus
+generated maps from seeds reserved for evaluation. Every pairing is played
+from every seat, so an unfair map cannot flatter any side. With more than two
+players the measured player takes one seat, the opponent all the others.
 
 A player is named by a short text (all of them are in ml/play/players.py):
 
@@ -17,6 +16,7 @@ From the game directory:
     .venv/bin/python -m ml evaluate --candidate untrained
     .venv/bin/python -m ml evaluate --candidate ml/runs/demo/random.pt --opponents strategic_ai
     .venv/bin/python -m ml evaluate --candidate strategic_ai --quick
+    .venv/bin/python -m ml evaluate --candidate beast_ai --players 2 3 4
 """
 
 import argparse
@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from multiprocessing import Pool
 
 from game import Game
-from game_types import BLUE, MATCH_SECONDS, PLAYERS, RED, MapDefinition
+from game_types import MATCH_SECONDS, PLAYERS, MapDefinition
 from loading import available_maps, load_map
 
 from ml.map_generator import generate_map
@@ -110,8 +110,10 @@ class Evaluation:
     def table(self) -> str:
         opponents = sorted({result.plan.opponent for result in self.results})
         map_sets = sorted({result.plan.map_set for result in self.results})
+        counts = sorted({result.plan.players for result in self.results})
         rows = [(f"vs {opponent}", self.summary(opponent=opponent)) for opponent in opponents]
         rows += [(f"on {map_set} maps", self.summary(map_set=map_set)) for map_set in map_sets]
+        rows += [(f"with {count} players", self.summary(players=count)) for count in counts if len(counts) > 1]
         rows.append(("overall", self.summary()))
 
         lines = [f"{'':22}{'games':>6}{'wins':>6}{'score':>16}{'decided':>9}{'median length':>15}"]
@@ -132,20 +134,15 @@ def evaluate(
     max_seconds: float = MATCH_SECONDS,
     on_progress: Callable[[list[MatchResult], int], None] | None = None,
     skip_generated: int = 0,
+    players: Iterable[int] = (2,),
 ) -> Evaluation:
-    """Play every pairing and return the results.
+    """Play every pairing, with each number of ``players``, and return the results.
 
     ``on_progress`` is called after each finished game with the results so far
     and the total number of games.
     """
 
-    plans = [
-        MatchPlan(map_set, map_key, seat, opponent, repeat)
-        for opponent in opponents
-        for map_set, map_key in evaluation_maps(generated_maps, bundled_maps, skip_generated)
-        for seat in (RED, BLUE)
-        for repeat in range(repeats)
-    ]
+    plans = _plans(players, opponents, generated_maps, bundled_maps, skip_generated, repeats)
     jobs = [(plan, candidate, greedy, max_seconds) for plan in plans]
     if workers is None:
         workers = max(1, (os.cpu_count() or 2) - 2)
@@ -192,13 +189,7 @@ def evaluate_model(
     from ml.play.rollout import Matchup, Seat
 
     networks = {TRAINING: model, **(models or {})}
-    plans = [
-        MatchPlan(map_set, map_key, seat, opponent, 0, count)
-        for count in players
-        for opponent in opponents
-        for map_set, map_key in evaluation_maps(generated_maps, bundled_maps=False)
-        for seat in PLAYERS[:count]
-    ]
+    plans = _plans(players, opponents, generated_maps, bundled_maps=False)
     matchups = []
     for plan in plans:
         opponent = Seat(plan.opponent, min_send_gap=min_send_gap if plan.opponent in networks else 0)
@@ -214,12 +205,33 @@ def evaluate_model(
     return Evaluation(TRAINING, results)
 
 
+def _plans(
+    players: Iterable[int],
+    opponents: Iterable[str],
+    generated_maps: int,
+    bundled_maps: bool,
+    skip_generated: int = 0,
+    repeats: int = 1,
+) -> list[MatchPlan]:
+    """Every seat of every map against every opponent, for each number of players."""
+
+    return [
+        MatchPlan(map_set, map_key, seat, opponent, repeat, count)
+        for count in players
+        for opponent in opponents
+        for map_set, map_key in evaluation_maps(generated_maps, bundled_maps, skip_generated, count)
+        for seat in PLAYERS[:count]
+        for repeat in range(repeats)
+    ]
+
+
 def evaluation_maps(
     generated_maps: int = DEFAULT_GENERATED_MAPS,
     bundled_maps: bool = True,
     skip_generated: int = 0,
+    players: int = 2,
 ) -> list[tuple[str, str]]:
-    """The maps to evaluate on. ``skip_generated`` passes over that many generated maps first.
+    """The maps to evaluate on with that many ``players``. ``skip_generated`` passes over that many generated maps first.
 
     Trainers pick a run's best model by its results on the first few generated
     maps. Skipping past those gives a verdict on maps that played no part in
@@ -230,7 +242,7 @@ def evaluation_maps(
     if bundled_maps:
         for name in available_maps():
             # Maps saved from the viewer are generated, not hand-made, so they do not belong here.
-            if not name.startswith("generated_") and Game(load_map(name)).players == (RED, BLUE):
+            if not name.startswith("generated_") and len(Game(load_map(name)).players) == players:
                 maps.append(("bundled", name))
     first = FIRST_EVALUATION_SEED + skip_generated
     maps += [("generated", str(first + index)) for index in range(generated_maps)]
@@ -239,17 +251,24 @@ def evaluation_maps(
 
 def play_match(
     definition: MapDefinition,
-    red: Controller,
-    blue: Controller,
+    controllers: Iterable[Controller],
     max_seconds: float = MATCH_SECONDS,
-) -> Game:
-    """Play one match to the end, or to the map's time limit (``max_seconds`` for maps without one)."""
+) -> tuple[Game, dict[int, float]]:
+    """Play one match to the end, or to the map's time limit (``max_seconds`` for maps without one).
+
+    ``controllers`` holds one player per seat, in the order of PLAYERS. Returns the finished
+    game and every seat's placement.
+    """
 
     game = Game(definition)
+    seats = dict(zip(game.players, controllers, strict=True))
     max_ticks = round((definition.time_limit or max_seconds) / game.seconds_per_tick)
+    knocked_out = {}
     while not game.is_finished() and game.tick < max_ticks:
-        game.step({RED: red(game.view_for(RED)), BLUE: blue(game.view_for(BLUE))})
-    return game
+        game.step({player: controller(game.view_for(player)) for player, controller in seats.items()})
+        for player in seats.keys() - game.living_players():
+            knocked_out.setdefault(player, game.tick)
+    return game, placements(game, knocked_out)
 
 
 def placements(game: Game, knocked_out: dict[int, int]) -> dict[int, float]:
@@ -295,28 +314,20 @@ def _play(job: tuple) -> MatchResult:
     if plan.map_set == "bundled":
         definition = load_map(plan.map_key)
     else:
-        definition = generate_map(int(plan.map_key)).definition
+        definition = generate_map(int(plan.map_key), players=plan.players).definition
 
     # The same plan always gets the same seed, so a run can be repeated exactly.
     seed = zlib.crc32(repr(plan).encode())
-    players = {
-        plan.candidate_seat: load_player(candidate, greedy, seed),
-        -plan.candidate_seat: load_player(plan.opponent, greedy, seed + 1),
-    }
-    game = play_match(definition, players[RED], players[BLUE], max_seconds)
-    # A 1v1 ends at the first knockout, so every player out went out on the last tick.
-    knocked_out = {player: game.tick for player in game.players if player not in game.living_players()}
-    result = placements(game, knocked_out)[plan.candidate_seat]
-    return MatchResult(plan, result, game.time_seconds, not game.is_finished())
+    controllers = [load_player(plan.opponent, greedy, seed + number) for number in range(1, plan.players)]
+    controllers.insert(PLAYERS.index(plan.candidate_seat), load_player(candidate, greedy, seed))
+    game, results = play_match(definition, controllers, max_seconds)
+    return MatchResult(plan, results[plan.candidate_seat], game.time_seconds, not game.is_finished())
 
 
 def _print_progress(results: list[MatchResult], total: int, started: float) -> None:
     wins = sum(result.result == 1 for result in results)
-    draws = sum(result.result == 0 for result in results)
-    line = (
-        f"  {len(results):4d}/{total} games   {wins} wins, {draws} draws, "
-        f"{len(results) - wins - draws} losses   {time.perf_counter() - started:4.0f}s"
-    )
+    score = statistics.fmean((result.result + 1) / 2 for result in results)
+    line = f"  {len(results):4d}/{total} games   {wins} wins, score {score:.1%}   {time.perf_counter() - started:4.0f}s"
     if sys.stdout.isatty():
         print("\r" + line, end="\n" if len(results) == total else "", flush=True)
     elif len(results) % 25 == 0 or len(results) == total:
@@ -335,6 +346,7 @@ def parse_args():
         default=0,
         help="Pass over this many generated maps first, for a verdict on maps no trainer has looked at",
     )
+    parser.add_argument("--players", type=int, nargs="+", default=[2], help="Players per match, such as 2 3 4")
     parser.add_argument("--repeats", type=int, default=1, help="Games per map, seat, and opponent")
     parser.add_argument("--greedy", action="store_true", help="Networks always play their most likely choice")
     parser.add_argument("--quick", action="store_true", help="Generated maps only, and just 8 of them")
@@ -347,14 +359,12 @@ def main() -> None:
     args = parse_args()
     generated = 8 if args.quick else args.generated_maps
     bundled = not (args.quick or args.no_bundled_maps)
-    maps = evaluation_maps(generated, bundled, args.skip_generated)
-    bundled_count = sum(map_set == "bundled" for map_set, _ in maps)
 
     print(f"Candidate: {args.candidate}" + (" (greedy)" if args.greedy else ""))
-    print(
-        f"Maps: {bundled_count} bundled + {len(maps) - bundled_count} generated, both seats, "
-        f"{args.max_seconds:g}s limit\n"
-    )
+    for count in args.players:
+        bundled_count = len(evaluation_maps(0, bundled, players=count))
+        print(f"{count} players: {bundled_count} bundled + {generated} generated maps, every seat")
+    print()
     started = time.perf_counter()
     evaluation = evaluate(
         args.candidate,
@@ -367,6 +377,7 @@ def main() -> None:
         args.max_seconds,
         on_progress=lambda results, total: _print_progress(results, total, started),
         skip_generated=args.skip_generated,
+        players=args.players,
     )
     print("\n" + evaluation.table())
 
