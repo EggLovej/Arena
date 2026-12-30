@@ -23,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from game_types import MATCH_SECONDS, PLAYERS, MapDefinition
+from game_types import MATCH_SECONDS, NEUTRAL, PLAYERS, GameView, MapDefinition
 from ml.encoding.forecast import ticks_until_arrival
 
 
@@ -56,9 +56,11 @@ class _Map(ctypes.Structure):
 
 class Engine:
     """One map's matches. ``players`` holds the game's ids in seat order, ``routes`` each route's source and
-    target base, and ``flight`` the ticks a fleet takes along it."""
+    target base, ``flight`` the ticks a fleet takes along it, ``growth`` the units each base makes per tick
+    for its owner, and ``limit`` a match's last tick. A bot, which isn't given the map, can use its first
+    view of a match instead."""
 
-    def __init__(self, definition: MapDefinition):
+    def __init__(self, definition: MapDefinition | GameView):
         index = {base.id: i for i, base in enumerate(definition.bases)}
         owners = [base.owner for base in definition.bases]
         self.players = tuple(player for player in PLAYERS if player in owners)
@@ -66,7 +68,8 @@ class Engine:
         self.routes = np.stack([ends, ends[:, ::-1]], 1).reshape(-1, 2)
         ticks = [ticks_until_arrival(edge.travel_time, SECONDS_PER_TICK) for edge in definition.edges]
         self.flight = np.repeat(np.array(ticks, np.int32), 2)
-        self._owner = np.array([1 + self.players.index(owner) if owner else 0 for owner in owners], np.int8)
+        self._number = {NEUTRAL: 0} | {player: number for number, player in enumerate(self.players, 1)}
+        self._owner = np.array([self._number[owner] for owner in owners], np.int8)
         self._units = np.array([base.units for base in definition.bases], float)
 
         bases, players, ring = len(owners), len(self.players), int(self.flight.max())
@@ -85,16 +88,24 @@ class Engine:
             ],
             align=True,
         )
+        self.growth = np.array([base.production_rate for base in definition.bases]) * SECONDS_PER_TICK
+        self.limit = round((definition.time_limit or MATCH_SECONDS) / SECONDS_PER_TICK)
+        assert self.limit < 2**15, "a fleet's landing tick has 16 bits"
         # The map's arrays, which C reads where they are.
-        self._arrays = (
-            np.array([base.production_rate for base in definition.bases]) * SECONDS_PER_TICK,
-            *self.routes.T.copy(),
-            self.flight,
-        )
-        limit = round((definition.time_limit or MATCH_SECONDS) / SECONDS_PER_TICK)
-        assert limit < 2**15, "a fleet's landing tick has 16 bits"
-        sizes = (bases, len(self.routes), players, ring, limit, self.position.itemsize)
+        self._arrays = (self.growth, *self.routes.T.copy(), self.flight)
+        sizes = (bases, len(self.routes), players, ring, self.limit, self.position.itemsize)
         self._map = _Map(*sizes, *(array.ctypes.data for array in self._arrays))
+
+    @functools.cached_property
+    def travel(self) -> np.ndarray:
+        """The ticks from every base to every other along the fastest chain of routes, (bases, bases)."""
+
+        ticks = np.full((len(self._owner),) * 2, np.inf, np.float32)
+        np.fill_diagonal(ticks, 0)
+        ticks[tuple(self.routes.T)] = self.flight
+        for stop in range(len(ticks)):
+            ticks = np.minimum(ticks, ticks[:, stop, None] + ticks[stop])
+        return ticks
 
     def start(self, matches: int) -> np.ndarray:
         """The first position of this many matches."""
@@ -104,6 +115,34 @@ class Engine:
         positions["owner"] = self._owner
         positions["held"] = np.bincount(self._owner, minlength=len(self.players) + 1)
         positions["first"] = -1
+        return positions
+
+    def position_of(self, view: GameView) -> np.ndarray:
+        """The position a bot is shown, as one match. ``fell`` stays 0, because a view doesn't say when a
+        player fell; whoever has nothing left is out (``held``)."""
+
+        positions = np.zeros(1, self.position)
+        position, ring = positions[0], self._map.ring
+        fleets, first, last = position["fleets"], position["first"], position["last"]
+        position["tick"] = view.tick
+        position["units"] = [base.units for base in view.bases]
+        position["owner"] = [self._number[base.owner] for base in view.bases]
+        first[:] = -1
+        base = {base.id: number for number, base in enumerate(view.bases)}
+        for fleet in view.fleets:
+            owner = self._number[fleet.owner]
+            left = ticks_until_arrival(fleet.remaining_time, SECONDS_PER_TICK)
+            launched = view.tick + left - ticks_until_arrival(fleet.total_time, SECONDS_PER_TICK)
+            number, slot = launched % ring * len(self.players) + owner - 1, (view.tick + left - 1) % ring
+            fleets[number] = fleet.units, base[fleet.target_id], view.tick + left, -1, owner
+            if first[slot] < 0:
+                first[slot] = number
+            else:
+                fleets["next"][last[slot]] = number
+            last[slot] = number
+
+        owners = np.concatenate((position["owner"], fleets["owner"][fleets["units"] > 0]))
+        position["held"] = np.bincount(owners, minlength=len(self.players) + 1)
         return positions
 
     def play(self, positions: np.ndarray, routes: np.ndarray, units: np.ndarray) -> None:
