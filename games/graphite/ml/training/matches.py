@@ -1,14 +1,16 @@
 """Matches that never stop, to train the networks that answer for every player at once (ml/looks.py).
 
-``Matches`` keeps a fixed number of them running, with the network in every seat. Where one ends, another
-with as many players starts, so every recording holds beginnings, middles and ends, and the same share of
-each number of players. A ``Recording`` keeps the positions themselves, and ``read`` works out what a
-network is shown of any of them, while playing and again while learning.
+``Matches`` keeps a fixed number of them running, with the network in every seat, or in one against
+another player in all others. Where one ends, another of the same kind starts, so every recording holds
+beginnings, middles and ends, and the same share of each kind. A ``Recording`` keeps the positions
+themselves, and ``read`` works out what a network is shown of any of them, while playing and again while
+learning.
 """
 
 import functools
+import json
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import torch
@@ -17,16 +19,19 @@ from game_types import NEUTRAL, PLAYERS, BaseDefinition, EdgeDefinition, MapDefi
 from ml.engine import Engine
 from ml.evaluation.evaluate import FIRST_EVALUATION_SEED, rank
 from ml.looks import launches, stack
-from ml.map_generator import generate_map
+from ml.map_generator import DEFAULT_PARAMS, generate_map
 from ml.models.interface import padded_length
 from ml.models.orders import draw
+from ml.training.opponents import Opponents
+from ml.training.selfplay import EARLIER, SELF
 
 
 # Working out a network's inputs costs time per map, and so does making the map.
 MATCHES_PER_MAP = 8
 # The network reads this many positions at once, on maps of about the same size. Always as many, because
 # on the Apple GPU every new tensor shape costs memory that is never given back (see ``padded_length``).
-PIECE = 256
+# On cloud cores 256 was no faster, and learning took 1.4 times as long where one map in ten is large.
+PIECE = 128
 MOST_BASES = 256
 
 
@@ -34,6 +39,8 @@ MOST_BASES = 256
 class _Board:
     """A map and the matches that run on it now."""
 
+    kind: tuple[int, bool]  # its number of players, and whether it is one of ``AllSeatsSettings.other_maps``
+    definition: MapDefinition
     engine: Engine
     positions: np.ndarray
     places: np.ndarray  # which of the running matches each position is
@@ -51,7 +58,9 @@ class Recording:
     value: np.ndarray  # [looks + 1, matches, players]: what the network expected
     routes: np.ndarray  # [looks, matches, ticks, players]: what everyone ordered, as Engine.play takes it
     units: np.ndarray
-    chance: np.ndarray  # [looks, matches, players]: log-probability of a player's orders, 0 if they had no choice
+    # [looks, matches, players]: the log-probability of what the network drew for a player. 0 if they had no
+    # choice, or if the network doesn't learn from what they ordered.
+    chance: np.ndarray
     settled: np.ndarray  # [looks, matches, players]: whether these orders led to the player's result
     result: np.ndarray  # and which: their placement (evaluate.rank)
     ended: np.ndarray  # [looks, matches]: whether they ended the match
@@ -60,37 +69,69 @@ class Recording:
 
 
 class Matches:
-    def __init__(self, count: int, players: tuple[int, ...], rng: np.random.Generator):
-        """``players`` are the numbers of players of the matches, taken in turn."""
+    def __init__(self, settings, rng: np.random.Generator):
+        """As the ``AllSeatsSettings`` (ml/training/all_seats.py) say."""
 
-        self.count, self.most_players, self.rng = count, max(players), rng
+        self.settings, self.rng = settings, rng
+        self.count, self.most_players = settings.matches, max(settings.players)
+        self.opponents = np.resize([settings.teacher] if settings.teacher else settings.opponents, self.count)
+        self.earlier = np.flatnonzero(self.opponents == EARLIER)
+        self.named = np.flatnonzero(~np.isin(self.opponents, (SELF, EARLIER)))
+        self.others = Opponents(settings.workers) if len(self.named) else None
+        self.learns = np.ones((self.count, self.most_players), bool)  # from whose orders
+        self.on_other_map = np.zeros(self.count, bool)
         self.boards: list[_Board] = []
-        turns = np.resize(players, count)
-        for number in sorted(set(players)):
-            self._start(np.flatnonzero(turns == number), number)
+        # The next number of players comes once every opponent had this one.
+        turns = np.arange(self.count) // len(settings.opponents) % len(settings.players)
+        for players in sorted(set(settings.players)):
+            places = rng.permutation(np.flatnonzero(np.array(settings.players)[turns] == players))
+            others = round(settings.other_maps_share * len(places)) if settings.other_maps else 0
+            self.on_other_map[places[:others]] = True
+            self._start(places[:others], (players, True))
+            self._start(places[others:], (players, False))
 
-    def _start(self, places: np.ndarray, players: int) -> None:
-        """Start a match for ``players`` in each of these places."""
+    def _start(self, places: np.ndarray, kind: tuple[int, bool]) -> None:
+        """Start a match in each of these places, on a map of this kind (see ``_Board``)."""
 
+        players, _ = kind
         while len(places):
-            open_boards = (board for board in self.boards if board.room and len(board.engine.players) == players)
-            board = next(open_boards, None)
+            board = next((board for board in self.boards if board.room and board.kind == kind), None)
             if board is None:
-                # As make_matchups (ml/training/selfplay.py): now and then a spare wedge stays neutral.
-                wedges = players if players == 2 else players + int(self.rng.integers(2))
-                seed = int(self.rng.integers(FIRST_EVALUATION_SEED))
-                engine = Engine(generate_map(seed, players=players, wedges=wedges).definition)
-                board = _Board(engine, engine.start(0), places[:0])
+                definition = self._make_map(*kind)
+                engine = Engine(definition)
+                board = _Board(kind, definition, engine, engine.start(0), places[:0])
                 self.boards.append(board)
             here, places = places[: board.room], places[board.room :]
             board.positions = np.concatenate((board.positions, board.engine.start(len(here))))
             board.places = np.concatenate((board.places, here))
             board.room -= len(here)
+            for place, opponent in zip(here.tolist(), self.opponents[here].tolist()):
+                if opponent == SELF:
+                    continue
+                seats = list(range(players))
+                if not self.settings.teacher:
+                    del seats[self.rng.integers(players)]
+                    self.learns[place] = True
+                    self.learns[place, seats] = False
+                if opponent != EARLIER:
+                    names = {seat + 1: opponent for seat in seats}
+                    self.others.start(np.searchsorted(self.named, place), board.definition, names)
+
+    def _make_map(self, players: int, other: bool) -> MapDefinition:
+        # As make_matchups (ml/training/selfplay.py): now and then a spare wedge stays neutral.
+        how = {"wedges": players if players == 2 else players + int(self.rng.integers(2)), "time_limit": None}
+        if other:
+            how |= json.loads(self.settings.other_maps)
+        wedges, time_limit = how.pop("wedges"), how.pop("time_limit")
+        seed = int(self.rng.integers(FIRST_EVALUATION_SEED))
+        definition = generate_map(seed, replace(DEFAULT_PARAMS, **how), players=players, wedges=wedges).definition
+        return replace(definition, time_limit=time_limit or definition.time_limit)
 
     @torch.no_grad()
-    def play(self, network, looks: int, generator: torch.Generator) -> Recording:
-        """Play on for this many looks, the network drawing everyone's orders on the generator's device."""
+    def play(self, network, generator: torch.Generator, before=None) -> Recording:
+        """Play on, the network drawing its orders on the generator's device. ``before`` is its earlier version."""
 
+        looks, temperature = self.settings.looks, self.settings.temperature
         self.boards = [board for board in self.boards if board.room or len(board.places)]
         for board in self.boards:
             board.kept = []
@@ -103,6 +144,16 @@ class Matches:
         settled, ended = np.zeros(players, bool), np.zeros(shape, bool)
         owner, lengths = np.full((*shape, MOST_BASES), -1, np.int8), []
 
+        def ask(network, boards, where: np.ndarray, places: np.ndarray, temperature: float = 1.0):
+            # The other maps on their own, or a few large ones would have all positions filled up to their
+            # size. A place stays on its kind of map, so these groups are as large at every look.
+            for group in (places[~self.on_other_map[places]], places[self.on_other_map[places]]):
+                for piece in pieces(boards, where[group]) if len(group) else ():
+                    piece = group[piece]
+                    inputs, start, _ = read(network, boards, where[piece], self.most_players, generator.device)
+                    seen = network.look(inputs)
+                    yield piece, seen, draw(network, seen, start, generator=generator, temperature=temperature)
+
         recorded = Counter()  # per board, how many of its positions
         for look in range(looks + 1):
             now = np.zeros((self.count, 2), np.int64)  # as ``where``, but counting only the running matches
@@ -113,19 +164,24 @@ class Matches:
                 recorded[number] += len(rows)
                 board.kept.append(board.positions.copy())
             current = [(board.engine, board.positions) for board in self.boards]
-            answers = []
-            for piece in pieces(current, now):
-                inputs, start, _ = read(network, current, now[piece], self.most_players, generator.device)
-                seen = network.look(inputs)
-                answers.append((piece, network.value(seen), draw(network, seen, start, generator=generator)))
+            asked = ask(network, current, now, np.arange(self.count))
+            answers = [(piece, network.value(seen), *orders) for piece, seen, orders in asked]
             # Fetched once all are asked for: a GPU answers while the inputs of the next piece are worked out.
-            for piece, expected, _ in answers:
+            for piece, expected, *_ in answers:
                 value[look, piece] = expected.cpu()
             if look == looks:
                 break
-            for piece, _, (some_routes, some_units, chances) in answers:
+            for piece, _, some_routes, some_units, chances in answers:
                 routes[look, piece], units[look, piece] = some_routes.cpu(), some_units.cpu()
                 chance[look, piece] = chances.sum(dim=1).cpu()
+            chance[look, ~self.learns] = 0
+            for piece, _, (some_routes, some_units, _) in ask(before, current, now, self.earlier, temperature):
+                theirs = ~self.learns[piece, None]
+                routes[look, piece] = np.where(theirs, some_routes.cpu(), routes[look, piece])
+                units[look, piece] = np.where(theirs, some_units.cpu(), units[look, piece])
+            if len(self.named):
+                orders = (part[look, self.named] for part in (routes, units))
+                routes[look, self.named], units[look, self.named] = self.others.play(*orders)
 
             leaving = []
             for board in self.boards:
@@ -142,10 +198,10 @@ class Matches:
                 ended[look, places] = over
                 timed_out = (fell == 0).sum(axis=1) > 1
                 lengths += zip([count] * over.sum(), positions["tick"][over].tolist(), timed_out[over].tolist())
-                leaving.append((places[over], count))
+                leaving.append((places[over], board.kind))
                 board.positions, board.places = positions[~over], places[~over]
-            for places, count in leaving:
-                self._start(places, count)
+            for places, kind in leaving:
+                self._start(places, kind)
 
         boards = [(board.engine, np.concatenate(board.kept)) for board in self.boards]
         return Recording(boards, where, value, routes, units, chance, settled, result, ended, owner, lengths)
