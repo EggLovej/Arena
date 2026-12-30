@@ -119,14 +119,18 @@ class RecordingTests(unittest.TestCase):
     def test_the_odds_recorded_are_those_measured_again(self):
         np.testing.assert_allclose(odds(self.network, self.recording), self.recording.chance, atol=1e-4)
 
-    def test_the_network_reads_only_a_few_shapes(self):
+    def test_the_network_reads_only_a_few_shapes_and_not_too_much_at_once(self):
         boards, places = self.recording.boards, self.recording.where.reshape(-1, 2)[::7]
-        with mock.patch("ml.training.matches.PIECE", 16):
-            shapes = [read(self.network, boards, places[piece], 4, "cpu") for piece in pieces(boards, places)]
-        for inputs, start, bases in shapes:
+        most = 16 * 20**2
+        with mock.patch("ml.training.matches.PIECE", 16), mock.patch("ml.training.matches.PAIRS", most):
+            parts = pieces(boards, places)
+        self.assertEqual(sorted(np.concatenate(parts)), list(range(len(places))))
+        for part in parts:
+            inputs, start, bases = read(self.network, boards, places[part], 4, "cpu")
             for length in (bases, start["source"].shape[1]):
                 self.assertEqual(length, padded_length(length))
             self.assertEqual(inputs["players"].shape[1], 4)
+            self.assertLessEqual(len(part) * max(len(boards[board][0].growth) for board in places[part, 0]) ** 2, most)
 
     def test_orders_are_judged_as_todays_trainer_judges_moves(self):
         recording, random = copy.copy(self.recording), np.random.default_rng(0)

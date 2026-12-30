@@ -29,9 +29,9 @@ class AmountTests(unittest.TestCase):
         for row, most in enumerate(self.most.long().tolist()):
             self.assertEqual(table[row, most:].sum().item(), 0.0)
         # A base larger than the grid lumps the rest into the last cell.
-        table = on_grid(self.curves[:1], torch.tensor([1000.0]), GRID_LIMIT)
+        table = on_grid(self.curves[-1:], torch.tensor([1000.0]), GRID_LIMIT)
         self.assertAlmostEqual(table.sum().item(), 1.0, places=5)
-        self.assertTrue(torch.isfinite(entropy(self.curves[:1], torch.tensor([1000.0]))).all())
+        self.assertTrue(torch.isfinite(entropy(self.curves[-1:], torch.tensor([1000.0]))).all())
 
     def test_log_probability_agrees_with_the_table(self):
         table = on_grid(self.curves, self.most, 300)
