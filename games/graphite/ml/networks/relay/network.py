@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import torch
 from torch import Tensor, nn
-from torch.nn.functional import cross_entropy
+from torch.nn.functional import cross_entropy, embedding
 
 from ml.looks import RouteScores
 from ml.models import amounts
@@ -157,7 +157,10 @@ class Layer(nn.Module):
 def _rows(values: Tensor, index: Tensor) -> Tensor:
     """For each look, the rows of ``values`` [looks, rows, width] that ``index`` [looks, picked] names."""
 
-    return values.gather(1, index[..., None].expand(-1, -1, values.shape[2]))
+    # Picked from one long list of all rows: ``gather`` makes a look three times as slow on the Apple GPU.
+    looks, rows, width = values.shape
+    first = torch.arange(0, looks * rows, rows, device=index.device)[:, None]
+    return embedding(first + index, values.reshape(-1, width))
 
 
 def _mean(values: Tensor, counted: Tensor) -> Tensor:
